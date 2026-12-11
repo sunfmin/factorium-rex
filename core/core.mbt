@@ -1,0 +1,356 @@
+///|
+/// The binary's name, as its messages write it.
+pub let binary : String = "factorium-rex"
+
+///|
+/// Default timeout in seconds for `terminal ready`.
+pub let default_ready_timeout : Int32 = 60
+
+///|
+/// Default line count for `terminal screen`.
+pub let default_screen_lines : Int32 = 200
+
+///|
+/// A command, as data: what the binary parsed.
+#derive(Eq, Debug)
+pub(all) enum Request {
+  /// `factorium-rex doctor`.
+  Doctor
+  /// `factorium-rex worktree create`.
+  WorktreeCreate(
+    repo~ : String,
+    name~ : String,
+    branch~ : String,
+    rev~ : String,
+    comment~ : String,
+  )
+  /// `factorium-rex worktree list`.
+  WorktreeList
+  /// `factorium-rex worktree set`.
+  WorktreeSet(path~ : String, name~ : String?, comment~ : String?)
+  /// `factorium-rex worktree remove`.
+  WorktreeRemove(path~ : String)
+  /// `factorium-rex worktree clear`.
+  WorktreeClear(path~ : String)
+  /// `factorium-rex terminal open`.
+  TerminalOpen(
+    dir~ : String,
+    title~ : String,
+    command~ : String,
+    group~ : String?,
+  )
+  /// `factorium-rex terminal ready`.
+  TerminalReady(handle~ : String, timeout~ : Int32)
+  /// `factorium-rex terminal send`.
+  TerminalSend(handle~ : String, text~ : String)
+  /// `factorium-rex terminal press`.
+  TerminalPress(handle~ : String, key~ : String)
+  /// `factorium-rex terminal deliver`.
+  TerminalDeliver(handle~ : String, text~ : String, interrupt~ : String?)
+  /// `factorium-rex terminal screen`.
+  TerminalScreen(handle~ : String, lines~ : Int32)
+  /// `factorium-rex terminal list`.
+  TerminalList
+  /// `factorium-rex terminal close`.
+  TerminalClose(handle~ : String)
+}
+
+///|
+/// What `doctor` found, and the line that fixes it.
+#derive(Eq, Debug)
+pub(all) struct Finding {
+  finding : String
+  fix : String
+}
+
+///|
+/// One worktree as listed by the backend.
+#derive(Eq, Debug)
+pub(all) struct WorktreeEntry {
+  path : String
+  name : String
+  comment : String
+}
+
+///|
+/// One live terminal as listed by the backend.
+#derive(Eq, Debug)
+pub(all) struct TerminalEntry {
+  handle : String
+  title : String
+}
+
+///|
+/// Why `factorium-rex` refused a command.
+#derive(Eq, Debug)
+pub(all) enum Refusal {
+  /// The arguments do not parse.
+  Usage
+  /// An underlying `rex` or `git` command failed.
+  Backend
+}
+
+///|
+/// Every refusal, in the order the manual lists them.
+pub fn Refusal::all() -> Array[Refusal] {
+  [Usage, Backend]
+}
+
+///|
+pub impl @help.Table for Refusal with fn code(self) {
+  match self {
+    Usage => "usage"
+    Backend => "backend"
+  }
+}
+
+///|
+pub impl @help.Table for Refusal with fn help(self) {
+  match self {
+    Usage =>
+      "The arguments do not parse: the message names what is wrong, and the command's `--help` says what it takes."
+    Backend =>
+      "An underlying `rex` or `git` command failed: check `factorium-rex doctor`."
+  }
+}
+
+///|
+/// One reason a command was refused: its code, what happened, its fix.
+#derive(Eq, Debug)
+pub(all) struct Fault {
+  code : Refusal
+  message : String
+  fix : String
+}
+
+///|
+/// What a command answers: the one JSON object it prints. Its lists are
+/// `FixedArray`s: `moon prove` cannot read an `Array` in an enum's payload.
+#derive(Eq, Debug)
+pub(all) enum Answer {
+  /// `doctor`'s answer: each finding with its fix.
+  Doctor(findings~ : FixedArray[Finding])
+  /// A mutation succeeded.
+  Ok
+  /// `worktree create`'s answer: the new worktree path.
+  WorktreeCreated(path~ : String)
+  /// `worktree list`'s answer: every worktree managed by this backend.
+  Worktrees(worktrees~ : FixedArray[WorktreeEntry])
+  /// `terminal open`'s answer: the new terminal handle (Rex block ID).
+  TerminalOpened(handle~ : String)
+  /// `terminal deliver`'s answer: `"submitted"` or `"queued"`.
+  Delivered(delivery~ : String)
+  /// `terminal screen`'s answer while running: rendered lines.
+  ScreenRunning(lines~ : FixedArray[String])
+  /// `terminal screen`'s answer once exited or unknown.
+  ScreenExited
+  /// `terminal list`'s answer: every live terminal in factorium sessions.
+  Terminals(terminals~ : FixedArray[TerminalEntry])
+  /// A refusal, naming every fault at once.
+  Refused(error~ : String, faults~ : FixedArray[Fault])
+}
+
+///|
+/// An exit code: 0 for an answer, 1 to 125 for a refusal, so it never reads
+/// as a signal or a shell's own code. Its one constructor checks the bound.
+#derive(Eq, Debug)
+pub struct ExitCode {
+  code : Int32
+}
+
+///|
+/// The only way to make an exit code: `moon prove` refuses one past 125.
+pub fn ExitCode::new(
+  code : Int32,
+) -> ExitCode where {
+  proof_require: 0 <= code && code <= 125,
+} {
+  { code, }
+}
+
+///|
+/// The code, for the process to exit with.
+pub fn ExitCode::get(self : ExitCode) -> Int32 {
+  self.code
+}
+
+///|
+/// The exit code a command refused for this reason exits with.
+pub fn Refusal::exit_code(
+  self : Refusal,
+) -> ExitCode where {
+  proof_ensure: result => 0 <= result.code && result.code <= 125,
+} {
+  match self {
+    Usage => ExitCode::new(2)
+    Backend => ExitCode::new(1)
+  }
+}
+
+///|
+/// The answer when the arguments did not parse: `message` says why.
+pub fn Answer::usage(message : String) -> Answer {
+  Answer::refuse(
+    Usage,
+    message,
+    "run `\{binary} --help`, then the command with what it takes",
+  )
+}
+
+///|
+/// The answer when an underlying `rex` or `git` command failed.
+pub fn Answer::backend(message : String) -> Answer {
+  Answer::refuse(
+    Backend,
+    message,
+    "ensure Rex server and `git` are reachable; run `\{binary} doctor`",
+  )
+}
+
+///|
+/// The answer refusing for `code`: `message` says what happened, `fix` what
+/// to do.
+pub fn Answer::refuse(code : Refusal, message : String, fix : String) -> Answer {
+  Refused(error=message, faults=[{ code, message, fix, }])
+}
+
+///|
+/// The exit code: derived here, from the first fault's refusal.
+pub fn Answer::exit_code(
+  self : Answer,
+) -> ExitCode where {
+  proof_ensure: result => 0 <= result.code && result.code <= 125,
+} {
+  match self {
+    Refused(faults~, ..) =>
+      if faults.length() > 0 {
+        faults[0].code.exit_code()
+      } else {
+        ExitCode::new(1)
+      }
+    _ => ExitCode::new(0)
+  }
+}
+
+///|
+/// Parses a positive integer option with a fallback default.
+pub fn parse_positive(text : String, default : Int32) -> Int32? {
+  if text == "" {
+    return Some(default)
+  }
+  let mut acc : Int32 = 0
+  for ch in text {
+    if ch < '0' || ch > '9' {
+      return None
+    }
+    let digit = ch.to_int() - '0'.to_int()
+    if acc > (2147483647 - digit) / 10 {
+      return None
+    }
+    acc = acc * 10 + digit
+  }
+  if acc <= 0 {
+    None
+  } else {
+    Some(acc)
+  }
+}
+
+///|
+/// Turns a label or path component into a safe directory/file slug.
+pub fn sanitize_slug(name : String) -> String {
+  let out = StringBuilder()
+  let mut prev_dash = false
+  for ch in name {
+    let ok = (ch >= 'a' && ch <= 'z') ||
+      (ch >= 'A' && ch <= 'Z') ||
+      (ch >= '0' && ch <= '9') ||
+      ch == '-' ||
+      ch == '_' ||
+      ch == '.'
+    if ok {
+      out.write_char(ch)
+      prev_dash = false
+    } else if !prev_dash {
+      out.write_char('-')
+      prev_dash = true
+    }
+  }
+  let s = out.to_string().trim(chars="-.").to_owned()
+  if s == "" {
+    "worktree"
+  } else {
+    s
+  }
+}
+
+///|
+/// Extracts the last path component of `path` (ignoring trailing slashes).
+pub fn basename(path : String) -> String {
+  let trimmed = path.trim_end(chars="/").to_owned()
+  let parts = trimmed.split("/").to_array()
+  match parts.last() {
+    Some(last) if last != "" => last.to_owned()
+    _ => "repo"
+  }
+}
+
+///|
+/// Returns the last `max_lines` lines of `text` (dropping a trailing empty
+/// line caused by a final newline).
+pub fn tail_lines(text : String, max_lines : Int32) -> FixedArray[String] {
+  let trimmed = if text.has_suffix("\n") {
+    text[:text.length() - 1].to_owned()
+  } else {
+    text
+  }
+  let all = trimmed.split("\n").map(v => v.to_owned()).to_array()
+  let limit = if max_lines <= 0 { 1 } else { max_lines.to_int() }
+  let start = if all.length() > limit { all.length() - limit } else { 0 }
+  let out : Array[String] = []
+  for i = start; i < all.length(); i = i + 1 {
+    out.push(all[i])
+  }
+  FixedArray::from_array(out)
+}
+
+///|
+/// Reads the root/active OSC 7501 `state` from `com.superlogical.terminal.program_status`
+/// JSON, if any program in the terminal has reported one.
+pub fn program_status_state(json : Json) -> String? {
+  guard json is Object(root) && root.get("records") is Some(Array(records)) else {
+    return None
+  }
+  if records.is_empty() {
+    return None
+  }
+  // Prefer the root record (no `id` or empty `id`), else the first record.
+  for rec in records {
+    if rec is Object(m) {
+      let is_root = match m.get("id") {
+        None | Some(Null) | Some(String("")) => true
+        _ => false
+      }
+      if is_root {
+        if m.get("state") is Some(String(state)) {
+          return Some(state)
+        }
+      }
+    }
+  }
+  match records[0] {
+    Object(m) =>
+      match m.get("state") {
+        Some(String(state)) => Some(state)
+        _ => None
+      }
+    _ => None
+  }
+}
+
+///|
+/// Whether a Rex session label belongs to factorium (`"factorium"` or
+/// `"factorium:<checkout>"`).
+pub fn is_factorium_session(label : String) -> Bool {
+  label == "factorium" || label.has_prefix("factorium:")
+}

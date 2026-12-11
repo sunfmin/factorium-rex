@@ -1,0 +1,29 @@
+import {
+  "factorium-rex/core",
+  "factorium-rex/help",
+  "factorium-rex/output",
+  "factorium-rex/service",
+  "moonbitlang/core/argparse",
+  "moonbitlang/core/async",
+  "moonbitlang/core/env",
+}
+
+import {
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+  "moonbitlang/core/json",
+} for "wbtest"
+
+pkgtype(kind: "executable")
+
+// `--version`, stamped from moon.mod and git into version.mbt.
+
+options(
+  "pre-build": [
+    {
+      "input": "../../moon.mod",
+      "output": "version.mbt",
+      "command": "sh scripts/version.sh $input $output",
+    },
+  ],
+)

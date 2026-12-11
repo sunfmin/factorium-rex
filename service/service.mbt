@@ -1,0 +1,791 @@
+///|
+priv struct CmdOut {
+  exit_code : Int32
+  stdout : String
+  stderr : String
+}
+
+///|
+priv struct Meta {
+  path : String
+  repo : String
+  name : String
+  comment : String
+}
+
+///|
+fn env_var(key : String) -> String {
+  match @env.get_env_vars().get(key) {
+    Some(v) => v
+    None => ""
+  }
+}
+
+///|
+fn rex_bin() -> String {
+  let v = env_var("FACTORIUM_REX_BIN")
+  if v != "" {
+    v
+  } else {
+    "rex"
+  }
+}
+
+///|
+fn git_bin() -> String {
+  let v = env_var("FACTORIUM_GIT_BIN")
+  if v != "" {
+    v
+  } else {
+    "git"
+  }
+}
+
+///|
+async fn rex_server() -> String? {
+  let from_env = env_var("FACTORIUM_REX_SERVER").trim().to_owned()
+  if from_env != "" {
+    return Some(from_env)
+  }
+  let xdg = env_var("XDG_CONFIG_HOME")
+  let home = env_var("HOME")
+  let cfg = if xdg != "" {
+    "\{xdg}/factorium-rex/server"
+  } else if home != "" {
+    "\{home}/.config/factorium-rex/server"
+  } else {
+    return None
+  }
+  let exists = @fs.exists(cfg) catch { _ => false }
+  if !exists {
+    return None
+  }
+  let raw = @fs.read_text(cfg) catch { _ => return None }
+  let trimmed = raw.trim().to_owned()
+  if trimmed == "" {
+    None
+  } else {
+    Some(trimmed)
+  }
+}
+
+///|
+fn worktrees_root() -> String {
+  let override_dir = env_var("FACTORIUM_REX_WORKTREES")
+  if override_dir != "" {
+    return override_dir
+  }
+  let xdg = env_var("XDG_DATA_HOME")
+  if xdg != "" {
+    return "\{xdg}/factorium-rex/worktrees"
+  }
+  let home = env_var("HOME")
+  if home != "" {
+    "\{home}/.local/share/factorium-rex/worktrees"
+  } else {
+    "/tmp/factorium-rex/worktrees"
+  }
+}
+
+///|
+fn meta_dir() -> String {
+  "\{worktrees_root()}/.meta"
+}
+
+///|
+fn json_str(v : Json?) -> String {
+  match v {
+    Some(String(s)) => s
+    _ => ""
+  }
+}
+
+///|
+fn json_obj(v : Json?) -> Map[String, Json]? {
+  match v {
+    Some(Object(m)) => Some(m)
+    _ => None
+  }
+}
+
+///|
+async fn run_cmd(bin : String, args : Array[String]) -> Result[CmdOut, String] {
+  let ran = @process.run(
+    bin,
+    args,
+    stdin=Empty,
+    stdout=Collect,
+    stderr=Collect,
+    accepted_exit_code=_ => true,
+  ) catch {
+    err => return Err("\{bin}: \{err}")
+  }
+  let stdout = ran.stdout_text() catch { _ => "" }
+  let stderr = ran.stderr_text() catch { _ => "" }
+  Ok({ exit_code: ran.exit_code, stdout, stderr, })
+}
+
+///|
+async fn run_rex(args : Array[String]) -> Result[CmdOut, String] {
+  let full : Array[String] = []
+  match rex_server() {
+    Some(server) => {
+      full.push("-S")
+      full.push(server)
+    }
+    None => ()
+  }
+  for a in args {
+    full.push(a)
+  }
+  run_cmd(rex_bin(), full)
+}
+
+///|
+async fn rex_json(args : Array[String]) -> Result[Json, String] {
+  let out = match run_rex(args) {
+    Ok(o) => o
+    Err(e) => return Err(e)
+  }
+  if out.exit_code != 0 {
+    let msg = out.stderr.trim().to_owned()
+    let detail = if msg != "" { msg } else { out.stdout.trim().to_owned() }
+    return Err("rex \{args.join(" ")}: \{detail}")
+  }
+  let parsed = @json.parse(out.stdout) catch {
+    err => return Err("rex returned invalid JSON: \{err}")
+  }
+  Ok(parsed)
+}
+
+///|
+fn is_not_found_error(msg : String) -> Bool {
+  msg.contains("not_found") ||
+  msg.contains("not found") ||
+  msg.contains("no such") ||
+  msg.contains("unknown block")
+}
+
+///|
+fn meta_to_json(m : Meta) -> Json {
+  {
+    "path": ToJson::to_json(m.path),
+    "repo": ToJson::to_json(m.repo),
+    "name": ToJson::to_json(m.name),
+    "comment": ToJson::to_json(m.comment),
+  }
+}
+
+///|
+fn meta_from_json(json : Json) -> Meta? {
+  guard json is Object(obj) else { return None }
+  let path = json_str(obj.get("path"))
+  if path == "" {
+    return None
+  }
+  Some({
+    path,
+    repo: json_str(obj.get("repo")),
+    name: json_str(obj.get("name")),
+    comment: json_str(obj.get("comment")),
+  })
+}
+
+///|
+fn meta_file_for(path : String) -> String {
+  let slug = @core.sanitize_slug(path)
+  "\{meta_dir()}/\{slug}.json"
+}
+
+///|
+async fn write_meta(m : Meta) -> Result[Unit, String] {
+  @fs.mkdir(meta_dir(), recursive=true, allow_existing=true) catch {
+    err => return Err("mkdir meta: \{err}")
+  }
+  let file = meta_file_for(m.path)
+  @fs.write_text(
+    file,
+    meta_to_json(m).stringify(),
+    create_mode=CreateOrTruncate,
+  ) catch {
+    err => return Err("write meta: \{err}")
+  }
+  Ok(())
+}
+
+///|
+async fn read_all_meta() -> Array[(String, Meta)] {
+  let dir = meta_dir()
+  let exists = @fs.exists(dir) catch { _ => false }
+  if !exists {
+    return []
+  }
+  let entries = @fs.readdir(dir) catch { _ => return [] }
+  let out : Array[(String, Meta)] = []
+  for name in entries {
+    if !name.has_suffix(".json") {
+      continue
+    }
+    let full = "\{dir}/\{name}"
+    let raw = @fs.read_text(full) catch { _ => continue }
+    let parsed = @json.parse(raw) catch { _ => continue }
+    match meta_from_json(parsed) {
+      Some(m) => out.push((full, m))
+      None => ()
+    }
+  }
+  out
+}
+
+///|
+async fn handle_doctor() -> @core.Answer {
+  let findings : Array[@core.Finding] = []
+  let git = git_bin()
+  match run_cmd(git, ["--version"]) {
+    Err(e) =>
+      findings.push({
+        finding: "`\{git}` could not be run: \{e}",
+        fix: "install git and ensure it is on PATH",
+      })
+    Ok(o) if o.exit_code != 0 =>
+      findings.push({
+        finding: "`\{git} --version` exited \{o.exit_code}",
+        fix: "verify your git installation",
+      })
+    Ok(_) => ()
+  }
+  let rex = rex_bin()
+  match run_cmd(rex, ["version"]) {
+    Err(e) =>
+      findings.push({
+        finding: "`\{rex}` could not be run: \{e}",
+        fix: "install Rex CLI and ensure `rex` is on PATH",
+      })
+    Ok(o) if o.exit_code != 0 =>
+      findings.push({
+        finding: "`\{rex} version` exited \{o.exit_code}",
+        fix: "verify your Rex installation",
+      })
+    Ok(_) =>
+      match rex_json(["whoami", "--json"]) {
+        Ok(_) => ()
+        Err(e) =>
+          findings.push({
+            finding: "Rex server is unreachable: \{e}",
+            fix: "start Rex server (`rex server start`) or check `FACTORIUM_REX_SERVER`",
+          })
+      }
+  }
+  @core.Answer::Doctor(findings=FixedArray::from_array(findings))
+}
+
+///|
+async fn handle_worktree_create(
+  repo : String,
+  name : String,
+  branch : String,
+  rev : String,
+  comment : String,
+) -> @core.Answer {
+  let checkout = @core.sanitize_slug(@core.basename(repo))
+  let slug = @core.sanitize_slug(name)
+  let parent = "\{worktrees_root()}/\{checkout}"
+  let wt_path = "\{parent}/\{slug}"
+  @fs.mkdir(parent, recursive=true, allow_existing=true) catch {
+    err => return @core.Answer::backend("mkdir \{parent}: \{err}")
+  }
+  let ran = match
+    run_cmd(git_bin(), [
+      "-C", repo, "worktree", "add", "-B", branch, wt_path, rev,
+    ]) {
+    Ok(o) => o
+    Err(e) => return @core.Answer::backend(e)
+  }
+  if ran.exit_code != 0 {
+    return @core.Answer::backend(
+      "git worktree add failed: \{ran.stderr.trim().to_owned()}",
+    )
+  }
+  match write_meta({ path: wt_path, repo, name, comment, }) {
+    Ok(_) => ()
+    Err(e) => return @core.Answer::backend(e)
+  }
+  @core.Answer::WorktreeCreated(path=wt_path)
+}
+
+///|
+async fn handle_worktree_list() -> @core.Answer {
+  let metas = read_all_meta()
+  let out : Array[@core.WorktreeEntry] = []
+  for pair in metas {
+    let m = pair.1
+    let exists = @fs.exists(m.path) catch { _ => false }
+    if exists {
+      out.push({ path: m.path, name: m.name, comment: m.comment, })
+    }
+  }
+  @core.Answer::Worktrees(worktrees=FixedArray::from_array(out))
+}
+
+///|
+async fn handle_worktree_set(
+  path : String,
+  name : String?,
+  comment : String?,
+) -> @core.Answer {
+  if name is None && comment is None {
+    return @core.Answer::usage(
+      "worktree set requires at least one of --name or --comment",
+    )
+  }
+  let metas = read_all_meta()
+  let mut existing : Meta = { path, repo: "", name: "", comment: "", }
+  for pair in metas {
+    if pair.1.path == path {
+      existing = pair.1
+      break
+    }
+  }
+  let updated : Meta = {
+    path,
+    repo: existing.repo,
+    name: name.unwrap_or(existing.name),
+    comment: comment.unwrap_or(existing.comment),
+  }
+  match write_meta(updated) {
+    Ok(_) => @core.Answer::Ok
+    Err(e) => @core.Answer::backend(e)
+  }
+}
+
+///|
+async fn list_factorium_terminals() -> Result[
+  Array[@core.TerminalEntry],
+  String,
+] {
+  let listed = match rex_json(["ls", "--json"]) {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  guard json_obj(Some(listed)) is Some(root) &&
+    root.get("sessions") is Some(Array(sessions)) else {
+    return Ok([])
+  }
+  let out : Array[@core.TerminalEntry] = []
+  for s in sessions {
+    guard json_obj(Some(s)) is Some(sm) else { continue }
+    let label = json_str(sm.get("label"))
+    let sid = json_str(sm.get("session_id"))
+    if sid == "" || !@core.is_factorium_session(label) {
+      continue
+    }
+    let inspected = match
+      rex_json(["session", "inspect", "-s", sid, "--json"]) {
+      Ok(v) => v
+      Err(_) => continue
+    }
+    guard json_obj(Some(inspected)) is Some(im) &&
+      im.get("windows") is Some(Array(windows)) else {
+      continue
+    }
+    for w in windows {
+      guard json_obj(Some(w)) is Some(wm) else { continue }
+      let title = json_str(wm.get("label"))
+      let handle = json_str(wm.get("focused_block_id"))
+      if handle != "" {
+        out.push({ handle, title, })
+      }
+    }
+  }
+  Ok(out)
+}
+
+///|
+async fn block_cwd(handle : String) -> String? {
+  let proc_json = match
+    rex_json([
+      "block", "call", "-b", handle, "com.superlogical.terminal.process", "{}",
+    ]) {
+    Ok(v) => v
+    Err(_) => return None
+  }
+  guard json_obj(Some(proc_json)) is Some(m) else { return None }
+  match json_obj(m.get("child")) {
+    Some(c) => {
+      let cwd = json_str(c.get("cwd"))
+      if cwd != "" {
+        return Some(cwd)
+      }
+    }
+    None => ()
+  }
+  match json_obj(m.get("foreground")) {
+    Some(f) => {
+      let cwd = json_str(f.get("cwd"))
+      if cwd != "" {
+        return Some(cwd)
+      }
+    }
+    None => ()
+  }
+  None
+}
+
+///|
+async fn clear_worktree_terminals(path : String) -> Unit {
+  let terms = match list_factorium_terminals() {
+    Ok(t) => t
+    Err(_) => return
+  }
+  let prefix = if path.has_suffix("/") { path } else { "\{path}/" }
+  for t in terms {
+    match block_cwd(t.handle) {
+      Some(cwd) if cwd == path || cwd.has_prefix(prefix) => {
+        let _ = run_rex(["block", "close", "-b", t.handle])
+      }
+      _ => ()
+    }
+  }
+}
+
+///|
+async fn handle_worktree_remove(path : String) -> @core.Answer {
+  clear_worktree_terminals(path)
+  let metas = read_all_meta()
+  let mut repo = ""
+  let mut meta_file = ""
+  for pair in metas {
+    if pair.1.path == path {
+      meta_file = pair.0
+      repo = pair.1.repo
+      break
+    }
+  }
+  let exists = @fs.exists(path) catch { _ => false }
+  if exists {
+    if repo != "" {
+      let ran = run_cmd(git_bin(), [
+        "-C", repo, "worktree", "remove", "--force", path,
+      ])
+      match ran {
+        Ok(o) if o.exit_code == 0 => ()
+        _ => {
+          @fs.remove(path, recursive=true, allow_missing=true) catch {
+            err => return @core.Answer::backend("remove \{path}: \{err}")
+          }
+          let _ = run_cmd(git_bin(), ["-C", repo, "worktree", "prune"])
+        }
+      }
+    } else {
+      @fs.remove(path, recursive=true, allow_missing=true) catch {
+        err => return @core.Answer::backend("remove \{path}: \{err}")
+      }
+    }
+  }
+  if meta_file != "" {
+    @fs.remove(meta_file, allow_missing=true) catch {
+      _ => ()
+    }
+  }
+  @core.Answer::Ok
+}
+
+///|
+async fn ensure_session(label : String) -> Result[String, String] {
+  let listed = match rex_json(["ls", "--json"]) {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  if json_obj(Some(listed)) is Some(root) &&
+    root.get("sessions") is Some(Array(sessions)) {
+    for s in sessions {
+      if json_obj(Some(s)) is Some(sm) && json_str(sm.get("label")) == label {
+        let sid = json_str(sm.get("session_id"))
+        if sid != "" {
+          return Ok(sid)
+        }
+      }
+    }
+  }
+  let payload : Json = { "label": ToJson::to_json(label) }
+  let created = match
+    rex_json(["api", "call", "session.create", payload.stringify()]) {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  let sid = match json_obj(Some(created)) {
+    Some(m) => json_str(m.get("session_id"))
+    None => ""
+  }
+  if sid == "" {
+    Err("rex session.create returned no session_id")
+  } else {
+    Ok(sid)
+  }
+}
+
+///|
+async fn handle_terminal_open(
+  dir : String,
+  title : String,
+  command : String,
+  group : String?,
+) -> @core.Answer {
+  let label = match group {
+    Some(g) if g != "" => g
+    _ => "factorium"
+  }
+  let sid = match ensure_session(label) {
+    Ok(id) => id
+    Err(e) => return @core.Answer::backend(e)
+  }
+  let made = match
+    rex_json([
+      "window", "new", "-s", sid, title, "-c", dir, "--focus=false", "--json", "--",
+      "/bin/sh", "-c", command,
+    ]) {
+    Ok(v) => v
+    Err(e) => return @core.Answer::backend(e)
+  }
+  let handle = match json_obj(Some(made)) {
+    Some(m) => {
+      let direct = json_str(m.get("block_id"))
+      if direct != "" {
+        direct
+      } else {
+        let focused = json_str(m.get("focused_block_id"))
+        if focused != "" {
+          focused
+        } else {
+          match m.get("block_ids") {
+            Some(Array([String(first), ..])) => first
+            _ => ""
+          }
+        }
+      }
+    }
+    None => ""
+  }
+  if handle == "" {
+    return @core.Answer::backend(
+      "rex window new returned no block_id: \{made.stringify()}",
+    )
+  }
+  @core.Answer::TerminalOpened(handle~)
+}
+
+///|
+async fn query_program_status(handle : String) -> String? {
+  match
+    rex_json([
+      "block", "call", "-b", handle, "com.superlogical.terminal.program_status",
+      "{}",
+    ]) {
+    Ok(v) => @core.program_status_state(v)
+    Err(_) => None
+  }
+}
+
+///|
+async fn is_process_running(handle : String) -> Result[Bool, String] {
+  match
+    rex_json([
+      "block", "call", "-b", handle, "com.superlogical.terminal.process", "{}",
+    ]) {
+    Ok(v) => {
+      guard json_obj(Some(v)) is Some(m) else { return Ok(true) }
+      match m.get("last_exit") {
+        None | Some(Null) => Ok(true)
+        Some(_) => Ok(false)
+      }
+    }
+    Err(e) if is_not_found_error(e) => Ok(false)
+    Err(e) => Err(e)
+  }
+}
+
+///|
+async fn capture_screen(handle : String) -> Result[String, String] {
+  let formatted = match
+    rex_json([
+      "block", "call", "-b", handle, "com.superlogical.terminal.format", "{\"format\":\"text\",\"trim\":true}",
+    ]) {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  guard json_obj(Some(formatted)) is Some(m) else {
+    return Err("rex format returned non-object")
+  }
+  Ok(json_str(m.get("content")))
+}
+
+///|
+async fn handle_terminal_screen(handle : String, lines : Int32) -> @core.Answer {
+  match is_process_running(handle) {
+    Ok(false) => return @core.Answer::ScreenExited
+    Err(e) => return @core.Answer::backend(e)
+    Ok(true) => ()
+  }
+  match capture_screen(handle) {
+    Ok(content) =>
+      @core.Answer::ScreenRunning(lines=@core.tail_lines(content, lines))
+    Err(e) if is_not_found_error(e) => @core.Answer::ScreenExited
+    Err(e) => @core.Answer::backend(e)
+  }
+}
+
+///|
+async fn handle_terminal_ready(
+  handle : String,
+  timeout : Int32,
+) -> @core.Answer {
+  let deadline = @async.now() + timeout.to_int64() * 1000L
+  let mut prev : String? = None
+  while @async.now() < deadline {
+    match is_process_running(handle) {
+      Ok(false) => return @core.Answer::backend("terminal exited while waiting")
+      Err(e) => return @core.Answer::backend(e)
+      Ok(true) => ()
+    }
+    if query_program_status(handle) == Some("idle") {
+      return @core.Answer::Ok
+    }
+    match capture_screen(handle) {
+      Ok(content) => {
+        let trimmed = content.trim().to_owned()
+        if trimmed != "" && prev == Some(trimmed) {
+          return @core.Answer::Ok
+        }
+        prev = Some(trimmed)
+      }
+      Err(_) => ()
+    }
+    @async.sleep(500)
+  }
+  @core.Answer::backend("terminal ready timed out after \{timeout}s")
+}
+
+///|
+async fn send_raw(handle : String, text : String) -> Result[Unit, String] {
+  let ran = match run_rex(["send", "-b", handle, text]) {
+    Ok(o) => o
+    Err(e) => return Err(e)
+  }
+  if ran.exit_code != 0 {
+    return Err("rex send: \{ran.stderr.trim().to_owned()}")
+  }
+  Ok(())
+}
+
+///|
+async fn send_enter(handle : String) -> Result[Unit, String] {
+  let ran = match run_rex(["send-key", "-b", handle, "enter"]) {
+    Ok(o) => o
+    Err(e) => return Err(e)
+  }
+  if ran.exit_code != 0 {
+    return Err("rex send-key enter: \{ran.stderr.trim().to_owned()}")
+  }
+  Ok(())
+}
+
+///|
+async fn settle_brief(handle : String, max_ms : Int32) -> Unit {
+  let deadline = @async.now() + max_ms.to_int64()
+  while @async.now() < deadline {
+    if query_program_status(handle) == Some("idle") {
+      return
+    }
+    @async.sleep(250)
+  }
+}
+
+///|
+async fn handle_terminal_deliver(
+  handle : String,
+  text : String,
+  interrupt : String?,
+) -> @core.Answer {
+  if interrupt is Some(key) {
+    match send_raw(handle, key) {
+      Ok(_) => ()
+      Err(e) => return @core.Answer::backend(e)
+    }
+    settle_brief(handle, 1000)
+  }
+  match send_raw(handle, text) {
+    Ok(_) => ()
+    Err(e) => return @core.Answer::backend(e)
+  }
+  match send_enter(handle) {
+    Ok(_) => ()
+    Err(e) => return @core.Answer::backend(e)
+  }
+  // Fast path: if the program reports OSC 7501 `working`, return submitted.
+  let deadline = @async.now() + 1000L
+  while @async.now() < deadline {
+    if query_program_status(handle) == Some("working") {
+      return @core.Answer::Delivered(delivery="submitted")
+    }
+    @async.sleep(200)
+  }
+  // Fallback: factorium's outbox verifies via the harness's session file.
+  @core.Answer::Delivered(delivery="queued")
+}
+
+///|
+/// Answers every command: the one function the binary carries a `Request` to.
+pub async fn handle(request : @core.Request) -> @core.Answer {
+  match request {
+    Doctor => handle_doctor()
+    WorktreeCreate(repo~, name~, branch~, rev~, comment~) =>
+      handle_worktree_create(repo, name, branch, rev, comment)
+    WorktreeList => handle_worktree_list()
+    WorktreeSet(path~, name~, comment~) =>
+      handle_worktree_set(path, name, comment)
+    WorktreeRemove(path~) => handle_worktree_remove(path)
+    WorktreeClear(path~) => {
+      clear_worktree_terminals(path)
+      @core.Answer::Ok
+    }
+    TerminalOpen(dir~, title~, command~, group~) =>
+      handle_terminal_open(dir, title, command, group)
+    TerminalReady(handle~, timeout~) => handle_terminal_ready(handle, timeout)
+    TerminalSend(handle~, text~) =>
+      match send_raw(handle, text) {
+        Err(e) => @core.Answer::backend(e)
+        Ok(_) =>
+          match send_enter(handle) {
+            Ok(_) => @core.Answer::Ok
+            Err(e) => @core.Answer::backend(e)
+          }
+      }
+    TerminalPress(handle~, key~) =>
+      match send_raw(handle, key) {
+        Err(e) => @core.Answer::backend(e)
+        Ok(_) => {
+          settle_brief(handle, 1500)
+          @core.Answer::Ok
+        }
+      }
+    TerminalDeliver(handle~, text~, interrupt~) =>
+      handle_terminal_deliver(handle, text, interrupt)
+    TerminalScreen(handle~, lines~) => handle_terminal_screen(handle, lines)
+    TerminalList =>
+      match list_factorium_terminals() {
+        Ok(terms) =>
+          @core.Answer::Terminals(terminals=FixedArray::from_array(terms))
+        Err(e) => @core.Answer::backend(e)
+      }
+    TerminalClose(handle~) =>
+      match run_rex(["block", "close", "-b", handle]) {
+        Ok(o) if o.exit_code == 0 => @core.Answer::Ok
+        Ok(o) if is_not_found_error(o.stderr) => @core.Answer::Ok
+        Ok(o) =>
+          @core.Answer::backend(
+            "rex block close: \{o.stderr.trim().to_owned()}",
+          )
+        Err(e) => @core.Answer::backend(e)
+      }
+  }
+}
