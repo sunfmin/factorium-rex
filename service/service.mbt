@@ -294,6 +294,7 @@ async fn handle_worktree_create(
   @fs.mkdir(parent, recursive=true, allow_existing=true) catch {
     err => return @core.Answer::backend("mkdir \{parent}: \{err}")
   }
+  let _ = run_cmd(git_bin(), ["-C", repo, "worktree", "prune"])
   let ran = match
     run_cmd(git_bin(), [
       "-C", repo, "worktree", "add", "-B", branch, wt_path, rev,
@@ -478,6 +479,8 @@ async fn handle_worktree_remove(path : String) -> @core.Answer {
         err => return @core.Answer::backend("remove \{path}: \{err}")
       }
     }
+  } else if repo != "" {
+    let _ = run_cmd(git_bin(), ["-C", repo, "worktree", "prune"])
   }
   if meta_file != "" {
     @fs.remove(meta_file, allow_missing=true) catch {
@@ -641,8 +644,9 @@ async fn handle_terminal_ready(
       Err(e) => return @core.Answer::backend(e)
       Ok(true) => ()
     }
-    if query_program_status(handle) == Some("idle") {
-      return @core.Answer::Ok
+    match query_program_status(handle) {
+      Some("idle" | "done" | "blocked" | "error") => return @core.Answer::Ok
+      _ => ()
     }
     match capture_screen(handle) {
       Ok(content) => {
