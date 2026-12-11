@@ -28,6 +28,14 @@
       "end": 990,
       "hash": "8c2dfacc247e5b78",
       "reason": "run through the built program by cmd/main/main_wbtest.mbt tests (doctor, worktree and terminal round-trip, terminal run, terminal deliver/send)"
+    },
+    {
+      "suite": "moonbit",
+      "file": "cmd/main/main.mbt",
+      "start": 204,
+      "end": 463,
+      "hash": "df1a0ae26a6ea449",
+      "reason": "run through the built program by cmd/main/main_wbtest.mbt tests (--version, --help, unknown command, doctor, worktree and terminal round-trip, terminal run, terminal deliver/send)"
     }
   ],
   "measured": {
