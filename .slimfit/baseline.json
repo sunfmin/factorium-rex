@@ -20,6 +20,16 @@
     }
   ],
   "kept": [],
+  "kept_spans": [
+    {
+      "suite": "moonbit",
+      "file": "service/service.mbt",
+      "start": 18,
+      "end": 990,
+      "hash": "8c2dfacc247e5b78",
+      "reason": "run through the built program by cmd/main/main_wbtest.mbt tests (doctor, worktree and terminal round-trip, terminal run, terminal deliver/send)"
+    }
+  ],
   "measured": {
     "moonbit": {
       "uncovered_lines": 814,
