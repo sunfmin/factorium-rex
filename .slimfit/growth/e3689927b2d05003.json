@@ -1,0 +1,10 @@
+{
+  "tree": "0dba34883e3576fb3e759712a54984026ed4d152+d1fba762150c532c",
+  "lines": 218,
+  "serves": "factorium-rex#5",
+  "considered": "reused open_window, capture_screen, query_process_state, close_block, and shared terminal open/run CLI parsing; removed redundant filter_worker_terminals helper",
+  "reviewer": "codex:01a264c1-c7a8-7023-b9d4-51ed1c8f852d:default",
+  "author": "agy:b5990c74-7de9-5f2c-aa0b-473b85d6dfed:default",
+  "cut": "In service/service.mbt, share the `process` RPC and reply decoding between `terminal run` and `is_process_running`, reuse the same block-close call for run cleanup and `terminal close`, let `readdir` handle a missing `.runs` directory, and filter the terminal list directly against the markers while preserving stale-marker cleanup. In core/core.mbt and core/core_test.mbt, delete the now-redundant `filter_worker_terminals` helper and its unit test since the CLI test covers exclusion, then regenerate core/pkg.generated.mbti. In cmd/main/main_wbtest.mbt, table-drive the five sequential run cases with shared CLI arguments and JSON assertions, keeping the concurrent list check and ordered close-log assertion.",
+  "answer": "Applied all cuts: added shared query_process_state and close_block helpers in service/service.mbt, dropped the exists check in read_run_blocks, filtered terminals directly in handle_terminal_list, removed filter_worker_terminals and its test and regenerated core/pkg.generated.mbti, and table-drove the five sequential run cases in cmd/main/main_wbtest.mbt."
+}

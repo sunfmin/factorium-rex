@@ -39,6 +39,14 @@ pub(all) enum Request {
     command~ : String,
     group~ : String?,
   )
+  /// `factorium-rex terminal run`.
+  TerminalRun(
+    dir~ : String,
+    title~ : String,
+    command~ : String,
+    group~ : String?,
+    timeout~ : Int32?,
+  )
   /// `factorium-rex terminal ready`.
   TerminalReady(handle~ : String, timeout~ : Int32)
   /// `factorium-rex terminal send`.
@@ -138,6 +146,8 @@ pub(all) enum Answer {
   Worktrees(worktrees~ : FixedArray[WorktreeEntry])
   /// `terminal open`'s answer: the new terminal handle (Rex block ID).
   TerminalOpened(handle~ : String)
+  /// `terminal run`'s answer: exit code (or null if closed/signaled/timed out), timeout flag, and captured output.
+  TerminalRan(exit_code~ : Int32?, timed_out~ : Bool, output~ : String)
   /// `terminal deliver`'s answer: `"submitted"` or `"queued"`.
   Delivered(delivery~ : String)
   /// `terminal screen`'s answer while running: rendered lines.
@@ -353,4 +363,49 @@ pub fn program_status_state(json : Json) -> String? {
 /// `"factorium:<checkout>"`).
 pub fn is_factorium_session(label : String) -> Bool {
   label == "factorium" || label.has_prefix("factorium:")
+}
+
+///|
+/// Whether a Rex terminal process is still running or has exited.
+#derive(Eq, Debug)
+pub(all) enum ProcessState {
+  /// The terminal process has no `last_exit` yet.
+  Running
+  /// The terminal process exited; `exit_code` is `None` when terminated by a
+  /// signal (Rex reports `-1`) or when no numeric exit code was recorded.
+  Exited(exit_code~ : Int32?)
+}
+
+///|
+/// Reads the running/exited state from a Rex `process` block method reply.
+pub fn process_state(json : Json) -> ProcessState {
+  guard json is Object(m) else { return Running }
+  match m.get("last_exit") {
+    None | Some(Null) => Running
+    Some(Object(le)) =>
+      match le.get("exit_code") {
+        Some(Number(n, ..)) if n >= 0.0 => Exited(exit_code=Some(n.to_int()))
+        _ => Exited(exit_code=None)
+      }
+    Some(_) => Exited(exit_code=None)
+  }
+}
+
+///|
+/// POSIX `/bin/sh -c` wrapper that emits OSC 7501 `working` status for
+/// `factorium` and replaces itself with `/bin/sh -c "$1"`.
+pub fn run_shell_wrapper() -> String {
+  "printf '\\033]7501;state=working:app=factorium\\007'; exec /bin/sh -c \"$1\""
+}
+
+///|
+/// Whether an error message from `rex` indicates the target block or session
+/// no longer exists.
+pub fn is_not_found_error(msg : String) -> Bool {
+  let lower = msg.to_lower()
+  lower.contains("not_found") ||
+  lower.contains("not found") ||
+  lower.contains("no such") ||
+  lower.contains("unknown block") ||
+  lower.contains("unknown session")
 }
