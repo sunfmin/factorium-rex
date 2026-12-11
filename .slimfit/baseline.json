@@ -20,6 +20,16 @@
     }
   ],
   "kept": [],
+  "kept_files": [
+    {
+      "suite": "moonbit",
+      "file": "service/service.mbt",
+      "prod_lines": 887,
+      "commits_90d": 8,
+      "commits_total": 8,
+      "reason": "Already a deep module: exposes a single public interface (pub async fn handle(@core.Request) -> @core.Answer) hiding all git/Rex/worktree-meta/run-tracking effects behind it; pure decisions live in core, tests cross the external CLI seam without reaching past the interface, and recent commits reflect initial feature additions plus two consolidation passes rather than architectural churn"
+    }
+  ],
   "kept_spans": [
     {
       "suite": "moonbit",
