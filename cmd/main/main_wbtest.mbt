@@ -149,31 +149,19 @@ async fn fake_env(tag : String) -> (String, String, String, String) {
     $|        esac
     $|        ;;
     $|      program_status)
+    $|        state=idle
     $|        case "$handle" in
-    $|          *working*)
-    $|            echo '{"records":[{"state":"working","updated_at":"2026-12-11T00:00:00Z"}]}'
-    $|            ;;
-    $|          *interrupt*)
-    $|            if grep -q '^KEY:enter$' "\{events_log}" 2>/dev/null; then
-    $|              echo '{"records":[{"state":"working","updated_at":"2026-12-11T00:00:00Z"}]}'
-    $|            else
-    $|              echo '{"records":[{"state":"idle","updated_at":"2026-12-11T00:00:00Z"}]}'
-    $|            fi
-    $|            ;;
-    $|          *)
-    $|            echo '{"records":[{"state":"idle","updated_at":"2026-12-11T00:00:00Z"}]}'
-    $|            ;;
+    $|          *working*) state=working ;;
+    $|          *interrupt*) grep -q '^KEY:enter$' "\{events_log}" 2>/dev/null && state=working ;;
     $|        esac
+    $|        printf '{"records":[{"state":"%s","updated_at":"2026-12-11T00:00:00Z"}]}\{"\\n"}' "$state"
     $|        ;;
     $|      modes)
+    $|        bp=true
     $|        case "$handle" in
-    $|          *plain*)
-    $|            echo '{"modes":[{"name":"bracketed_paste","number":2004,"set":false}]}'
-    $|            ;;
-    $|          *)
-    $|            echo '{"modes":[{"name":"bracketed_paste","number":2004,"set":true}]}'
-    $|            ;;
+    $|          *plain*) bp=false ;;
     $|        esac
+    $|        printf '{"modes":[{"name":"bracketed_paste","number":2004,"set":%s}]}\{"\\n"}' "$bp"
     $|        ;;
     $|      format)
     $|        printf '%s\{"\\n"}' '{"content":"line1\{"\\n"}line2\{"\\n"}"}'
@@ -649,6 +637,13 @@ async test "terminal deliver and send preserve >2KB UTF-8 payloads atomically be
   let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
   let events_log = "\{dir}/events.log"
   let send_log = "\{dir}/send.bin"
+  async fn read_events() -> Array[String] {
+    @fs.read_text(events_log)
+    .trim()
+    .split("\n")
+    .map(v => v.to_owned())
+    .to_array()
+  }
 
   let msg = "─".repeat(320) +
     "\nMin:                                                 12.50µs | Max:                                                393.66ms\n" +
@@ -672,11 +667,7 @@ async test "terminal deliver and send preserve >2KB UTF-8 payloads atomically be
   assert_eq(@json.parse(o1), { "delivery": "submitted" })
   assert_true(elapsed >= 50L)
   assert_eq(@fs.read_text(send_log), "\u{1b}[200~" + sanitized + "\u{1b}[201~")
-  let ev1 = @fs.read_text(events_log)
-    .trim()
-    .split("\n")
-    .map(v => v.to_owned())
-    .to_array()
+  let ev1 = read_events()
   assert_eq(ev1[0], "RAW:X")
   assert_eq(ev1.last(), Some("KEY:enter"))
   assert_true(ev1.length() > 6)
@@ -692,11 +683,7 @@ async test "terminal deliver and send preserve >2KB UTF-8 payloads atomically be
   assert_eq((c2, e2), (0, ""))
   assert_eq(@json.parse(o2), { "ok": true })
   assert_eq(@fs.read_text(send_log), msg)
-  let ev2 = @fs.read_text(events_log)
-    .trim()
-    .split("\n")
-    .map(v => v.to_owned())
-    .to_array()
+  let ev2 = read_events()
   assert_eq(ev2.last(), Some("KEY:enter"))
   assert_true(ev2.length() > 5)
 

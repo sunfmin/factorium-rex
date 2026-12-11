@@ -159,41 +159,28 @@ async fn run_cmd(
   stdin_text? : String,
 ) -> Result[CmdOut, String] {
   let mut out : CmdOut = { exit_code: 0, stdout: "", stderr: "", }
-  try {
-    let ran = match stdin_text {
-      None =>
-        @process.run(bin, args, stdin=Empty, stdout=Collect, stderr=Collect, accepted_exit_code=_ => {
-          true
-        })
+  @async.with_task_group(group => {
+    let stdin : @process.ProcessInput = match stdin_text {
+      None => Empty
       Some(input) => {
         let (r, w) = @process.write_to_process()
-        defer r.close()
-        let mut res : @process.ProcessResult? = None
-        @async.with_task_group(group => {
-          group.spawn_bg(async fn() {
-            defer w.close()
-            w.text.write_string(input) catch {
-              _ => ()
-            }
-          })
-          res = Some(
-            @process.run(
-              bin,
-              args,
-              stdin=Shared(r),
-              stdout=Collect,
-              stderr=Collect,
-              accepted_exit_code=_ => true,
-            ),
-          )
+        group.add_defer(() => r.close())
+        group.spawn_bg(async fn() {
+          defer w.close()
+          w.text.write_string(input) catch {
+            _ => ()
+          }
         })
-        res.unwrap()
+        Shared(r)
       }
     }
+    let ran = @process.run(bin, args, stdin~, stdout=Collect, stderr=Collect, accepted_exit_code=_ => {
+      true
+    })
     let stdout = ran.stdout_text() catch { _ => "" }
     let stderr = ran.stderr_text() catch { _ => "" }
     out = { exit_code: ran.exit_code, stdout, stderr, }
-  } catch {
+  }) catch {
     err => return Err("\{bin}: \{err}")
   }
   Ok(out)

@@ -95,19 +95,10 @@ test "TerminalRan answer round-trips JSON and exits 0" {
 
 ///|
 fn utf8_byte_len(s : String) -> Int32 {
+  let scratch : FixedArray[Byte] = FixedArray::make(4, b'\x00')
   let mut n = 0
   for ch in s {
-    let cp = ch.to_int()
-    n = n +
-      (if cp <= 0x7F {
-        1
-      } else if cp <= 0x7FF {
-        2
-      } else if cp <= 0xFFFF {
-        3
-      } else {
-        4
-      })
+    n = n + scratch.set_utf8_char(0, ch)
   }
   n
 }

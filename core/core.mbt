@@ -451,6 +451,14 @@ pub fn prepare_send_chunks(
   let chunks : Array[String] = []
   let mut buf = StringBuilder()
   let mut cur = 0
+  fn flush_if_full(n : Int32) -> Unit {
+    if cur + n > limit && cur > 0 {
+      chunks.push(buf.to_string())
+      buf = StringBuilder()
+      cur = 0
+    }
+  }
+
   if bracketed {
     buf.write_string(paste_start)
     cur = 6
@@ -466,24 +474,17 @@ pub fn prepare_send_chunks(
     } else {
       4
     }
-    if cur + n > limit && cur > 0 {
-      chunks.push(buf.to_string())
-      buf = StringBuilder()
-      cur = 0
-    }
+    flush_if_full(n)
     buf.write_char(ch)
     cur = cur + n
   }
-  if bracketed && cur + 6 > limit && cur > 0 {
+  if bracketed {
+    flush_if_full(6)
+    buf.write_string(paste_end)
+    cur = cur + 6
+  }
+  if cur > 0 {
     chunks.push(buf.to_string())
-    chunks.push(paste_end)
-  } else {
-    if bracketed {
-      buf.write_string(paste_end)
-    }
-    if cur > 0 || bracketed {
-      chunks.push(buf.to_string())
-    }
   }
   chunks
 }
