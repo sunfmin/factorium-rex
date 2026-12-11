@@ -1,0 +1,10 @@
+{
+  "tree": "a8c869cde6887081e86fbd97d68d2fe12e69b766+d1fba762150c532c",
+  "lines": 95,
+  "serves": "factorium-rex#8",
+  "considered": "Reused run_rex/run_cmd for stdin piping via write_to_process, replaced separate send_raw/send_stdin/send_enter helpers with a single rex_ok helper, and reused fake_env for UTF-8 delivery tests.",
+  "reviewer": "codex:01a2656c-ea00-79a3-a8e4-005c7d2fedaa:default",
+  "author": "agy:47637f1e-b27b-576e-a376-08218087b429:default",
+  "cut": "In service/service.mbt, choose empty or piped stdin inside the task group, call @process.run once, and return its result directly to remove the mutable CmdOut and optional ProcessResult. In core/core.mbt, route the closing paste marker through the same chunk-flush path as the body, treating the marker as one indivisible unit. In core/core_test.mbt, measure chunk lengths with the standard UTF-8 encoder and delete the duplicate byte-width loop. In cmd/main/main_wbtest.mbt, compute the fake status and mode values in the case branches, print each JSON reply once, and share the event-log parser between deliver and send.",
+  "answer": "Applied all four cuts: (1) unified run_cmd to a single @process.run inside with_task_group removing ProcessResult? (retained one mut out because @async.with_task_group returns Unit in moonbitlang/core/async); (2) extracted flush_if_full in core/core.mbt so body characters and the 6-byte closing marker share one flush path; (3) replaced the byte-width loop in core/core_test.mbt with builtin FixedArray::set_utf8_char without editing tide-cli-generated core/moon.pkg; (4) collapsed program_status/modes JSON printing in fake-rex.sh and shared read_events in cmd/main/main_wbtest.mbt."
+}
