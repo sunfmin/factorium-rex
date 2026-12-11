@@ -1,0 +1,40 @@
+{
+  "tree": "7cb1f0f35df1cb700909ef859a1eec1e2a94ea5e+ef011a54bb87ed8b",
+  "picker": "codex:01a26578-6a53-7b33-9e79-bf38c97c5b47:default",
+  "author": "agy:02d62b0e-e228-5dac-9840-24b2ab2ff62a:default",
+  "picks": {
+    "moonbit": [
+      {
+        "name": "service/service.mbt:894:15: replace false with true in send_text_and_enter [m-7246a44e56d22c85]",
+        "why": "Both CLI fixtures return valid mode replies, leaving the unbracketed fallback after a failed modes query untested.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "core/core.mbt:445:18: replace max_chunk_bytes < 10 with false in prepare_send_chunks [m-fa2db60d8da0e77b]",
+        "why": "The smallest tested limit is 10, so the suite never exercises the minimum-size clamp.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "core/core.mbt:472:15: replace cp <= 0xFFFF with true in prepare_send_chunks [m-b7b2887071e636f5]",
+        "why": "Undercounting the sole four-byte character still leaves its chunk within the limit and still forces the closing marker into a separate chunk.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "core/core.mbt:470:15: replace cp <= 0x7FF with false in prepare_send_chunks [m-bd6d961d6d245916]",
+        "why": "Counting µ as three bytes still fits the tight fixture within its limit, and the long fixtures allow earlier flushes.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "core/core.mbt:472:15: replace cp <= 0xFFFF with false in prepare_send_chunks [m-4adac4e2419ea512]",
+        "why": "Counting box-drawing characters as four bytes still fits the tight fixture, and the long fixtures place no upper bound on chunk count.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      }
+    ]
+  },
+  "added_lines": 136
+}

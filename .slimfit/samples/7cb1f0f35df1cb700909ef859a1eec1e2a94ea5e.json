@@ -1,0 +1,29 @@
+{
+  "tip": "7cb1f0f35df1cb700909ef859a1eec1e2a94ea5e",
+  "from": "7fcb951a55146777b464800e04ca89bfd3e95550",
+  "pool": 39,
+  "drawn": {
+    "moonbit": [
+      {
+        "name": "core/core.mbt:421:26: replace && with || in bracketed_paste_enabled [m-9ff4625c341787b0]",
+        "outcome": "unviable"
+      },
+      {
+        "name": "core/core.mbt:455:8: replace cur + n > limit && cur > 0 with false in prepare_send_chunks [m-f9bee2709210657b]",
+        "outcome": "killed"
+      },
+      {
+        "name": "core/core.mbt:448:19: replace && with || in prepare_send_chunks [m-26ffe30354441165]",
+        "outcome": "killed"
+      },
+      {
+        "name": "core/core.mbt:422:10: replace m.get(\"name\") is Some(String(\"bracketed_paste\")) || m.get(\"number\") is Some(Number(2004.0, ..)) with false in bracketed_paste_enabled [m-c13422f1124afc02]",
+        "outcome": "killed"
+      },
+      {
+        "name": "core/core.mbt:442:6: replace text == \"\" with false in prepare_send_chunks [m-e7907c75c3425aeb]",
+        "outcome": "killed"
+      }
+    ]
+  }
+}

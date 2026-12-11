@@ -160,6 +160,7 @@ async fn fake_env(tag : String) -> (String, String, String, String) {
     $|        bp=true
     $|        case "$handle" in
     $|          *plain*) bp=false ;;
+    $|          *modeserr*) exit 1 ;;
     $|        esac
     $|        printf '{"modes":[{"name":"bracketed_paste","number":2004,"set":%s}]}\{"\\n"}' "$bp"
     $|        ;;
@@ -687,7 +688,20 @@ async test "terminal deliver and send preserve >2KB UTF-8 payloads atomically be
   assert_eq(ev2.last(), Some("KEY:enter"))
   assert_true(ev2.length() > 5)
 
-  // 3. `terminal press` stays raw and unbracketed without Enter.
+  // 3. `terminal send` falls back to unbracketed when the `modes` query fails.
+  @fs.remove(send_log, allow_missing=true)
+  @fs.remove(events_log, allow_missing=true)
+  let (cm, om, em) = run(
+    ["terminal", "send", "--handle", "block:modeserr", "--text", "hi"],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((cm, em), (0, ""))
+  assert_eq(@json.parse(om), { "ok": true })
+  assert_eq(@fs.read_text(send_log), "hi")
+  assert_eq(read_events(), ["STDIN:2", "KEY:enter"])
+
+  // 4. `terminal press` stays raw and unbracketed without Enter.
   @fs.remove(events_log, allow_missing=true)
   let (c3, o3, e3) = run(
     ["terminal", "press", "--handle", "block:1", "--key", "q"],

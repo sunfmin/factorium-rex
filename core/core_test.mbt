@@ -149,6 +149,32 @@ test "prepare_send_chunks brackets, sanitizes, and chunks UTF-8 safely" {
   }
   assert_eq(tight.last(), Some("\u{1b}[201~"))
 
+  // Minimum chunk clamp and exact UTF-8 width boundaries (2-, 3-, and 4-byte).
+  assert_eq(
+    @core.prepare_send_chunks("abcdefghij", bracketed=false, max_chunk_bytes=1),
+    ["abcdefghij"],
+  )
+  assert_eq(
+    @core.prepare_send_chunks("1234", bracketed=true, max_chunk_bytes=1),
+    ["\u{1b}[200~1234", "\u{1b}[201~"],
+  )
+  assert_eq(
+    @core.prepare_send_chunks("µµµµµ", bracketed=false, max_chunk_bytes=10),
+    ["µµµµµ"],
+  )
+  assert_eq(
+    @core.prepare_send_chunks("───", bracketed=false, max_chunk_bytes=10),
+    ["───"],
+  )
+  assert_eq(
+    @core.prepare_send_chunks(
+      "🚀🚀🚀",
+      bracketed=false,
+      max_chunk_bytes=10,
+    ),
+    ["🚀🚀", "🚀"],
+  )
+
   // Long (>2 KB) message containing 12.50µs and box-drawing characters.
   let report = "─".repeat(300) +
     "Min:                                                 12.50µs | Max: 393.66ms\n" +
