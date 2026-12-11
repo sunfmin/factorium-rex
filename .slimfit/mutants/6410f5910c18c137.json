@@ -1,0 +1,40 @@
+{
+  "tree": "b8e3c7fb9ad06c6dacbe830f3c283770a7a6846d+52763f21f6b7b500",
+  "picker": "codex:01a264c7-427c-76f0-a4d5-b53149a0adf2:default",
+  "author": "agy:aa388625-4254-5031-a98e-00b479c1ce5c:default",
+  "picks": {
+    "moonbit": [
+      {
+        "name": "service/service.mbt:108:35: replace true with false in mark_run_block [m-20f90b8580de0d89]",
+        "why": "The test creates the worktrees root up front, so it misses a first run that needs to create the parent directory before writing its marker.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "service/service.mbt:641:40: replace false with true in handle_terminal_open [m-32ac95bf6ec48866]",
+        "why": "The new test requires --keep-open for run and leaves ordinary open's window lifetime unchecked.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "service/service.mbt:718:25: replace rem < 200L with false in handle_terminal_run [m-c668f7e429a92a36]",
+        "why": "The timeout test checks the result without measuring elapsed time, so sleeping a full polling interval near the deadline can pass.",
+        "outcome": "survived",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "service/service.mbt:734:8: replace live_handles.contains(pair.1) with true in handle_terminal_list [m-f3945f8966a55ccf]",
+        "why": "The list test supplies a live run marker and never checks removal of an orphaned marker.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "service/service.mbt:776:17: replace false with true in is_process_running [m-04f32a2d065ab31c]",
+        "why": "The run cases use the shared process query directly, leaving readiness behavior for exited or missing blocks untested by those cases.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      }
+    ]
+  },
+  "added_lines": 298
+}

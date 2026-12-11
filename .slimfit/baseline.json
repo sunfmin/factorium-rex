@@ -1,21 +1,29 @@
 {
   "suites": {
     "moonbit": {
-      "prod_lines": 2402,
-      "test_lines": 307,
-      "tests": 8,
+      "prod_lines": 2618,
+      "test_lines": 669,
+      "tests": 12,
       "failures": 0,
       "test_seconds": 0.658,
-      "covered_lines": 230,
+      "covered_lines": 261,
       "uncovered_lines": 729
     }
   },
-  "loosened": [],
+  "loosened": [
+    {
+      "suite": "moonbit",
+      "metric": "survived_mutants",
+      "from": 0.0,
+      "to": 1.0,
+      "reason": "service/service.mbt:718 (rem < 200L) only caps the final poll sleep before timeout by at most 199ms; asserting a sub-200ms wall-clock margin on a subprocess test under host load would be flaky"
+    }
+  ],
   "kept": [],
   "measured": {
     "moonbit": {
-      "uncovered_lines": 729,
-      "test_seconds": 0.658
+      "uncovered_lines": 801,
+      "test_seconds": 0.955
     }
   }
 }

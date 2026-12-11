@@ -1,0 +1,29 @@
+{
+  "tip": "b8e3c7fb9ad06c6dacbe830f3c283770a7a6846d",
+  "from": "05fb67f48ac013fbbe12783f8b50e756a35be222",
+  "pool": 37,
+  "drawn": {
+    "moonbit": [
+      {
+        "name": "service/service.mbt:696:46: replace false with true in handle_terminal_run [m-ac41a90ae30719f6]",
+        "outcome": "killed"
+      },
+      {
+        "name": "service/service.mbt:681:36: replace true with false in handle_terminal_run [m-8048c2a336e85fb8]",
+        "outcome": "killed"
+      },
+      {
+        "name": "core/core.mbt:408:29: replace || with && in is_not_found_error [m-b3b184a3baabd172]",
+        "outcome": "killed"
+      },
+      {
+        "name": "service/service.mbt:604:18: replace != with == in open_window [m-fd7714e0e9c9cb2a]",
+        "outcome": "survived"
+      },
+      {
+        "name": "service/service.mbt:692:57: replace + with - in handle_terminal_run [m-2001ff45c224175a]",
+        "outcome": "killed"
+      }
+    ]
+  }
+}
