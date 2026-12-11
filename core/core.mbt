@@ -384,12 +384,7 @@ pub fn process_state(json : Json) -> ProcessState {
     None | Some(Null) => Running
     Some(Object(le)) =>
       match le.get("exit_code") {
-        Some(Number(n, ..)) =>
-          if n < 0.0 {
-            Exited(exit_code=None)
-          } else {
-            Exited(exit_code=Some(n.to_int()))
-          }
+        Some(Number(n, ..)) if n >= 0.0 => Exited(exit_code=Some(n.to_int()))
         _ => Exited(exit_code=None)
       }
     Some(_) => Exited(exit_code=None)
@@ -422,11 +417,7 @@ pub fn filter_worker_terminals(
   terminals : Array[TerminalEntry],
   excluded_handles : Array[String],
 ) -> FixedArray[TerminalEntry] {
-  let out : Array[TerminalEntry] = []
-  for t in terminals {
-    if !excluded_handles.contains(t.handle) {
-      out.push(t)
-    }
-  }
-  FixedArray::from_array(out)
+  FixedArray::from_iter(
+    terminals.iter().filter(t => !excluded_handles.contains(t.handle)),
+  )
 }

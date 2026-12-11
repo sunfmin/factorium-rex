@@ -593,35 +593,55 @@ async fn close_block_best_effort(handle : String) -> Unit {
 }
 
 ///|
-async fn handle_terminal_open(
+async fn open_window(
   dir : String,
   title : String,
-  command : String,
   group : String?,
-) -> @core.Answer {
+  keep_open : Bool,
+  cmd_args : Array[String],
+) -> Result[String, String] {
   let label = match group {
     Some(g) if g != "" => g
     _ => "factorium"
   }
   let sid = match ensure_session(label) {
     Ok(id) => id
-    Err(e) => return @core.Answer::backend(e)
+    Err(e) => return Err(e)
   }
-  let made = match
-    rex_json([
-      "window", "new", "-s", sid, title, "-c", dir, "--focus=false", "--json", "--",
-      "/bin/sh", "-c", command,
-    ]) {
+  let args : Array[String] = [
+    "window", "new", "-s", sid, title, "-c", dir, "--focus=false",
+  ]
+  if keep_open {
+    args.push("--keep-open")
+  }
+  args.push("--json")
+  args.push("--")
+  for a in cmd_args {
+    args.push(a)
+  }
+  let made = match rex_json(args) {
     Ok(v) => v
-    Err(e) => return @core.Answer::backend(e)
+    Err(e) => return Err(e)
   }
   let handle = extract_block_id(made)
   if handle == "" {
-    return @core.Answer::backend(
-      "rex window new returned no block_id: \{made.stringify()}",
-    )
+    Err("rex window new returned no block_id: \{made.stringify()}")
+  } else {
+    Ok(handle)
   }
-  @core.Answer::TerminalOpened(handle~)
+}
+
+///|
+async fn handle_terminal_open(
+  dir : String,
+  title : String,
+  command : String,
+  group : String?,
+) -> @core.Answer {
+  match open_window(dir, title, group, false, ["/bin/sh", "-c", command]) {
+    Ok(handle) => @core.Answer::TerminalOpened(handle~)
+    Err(e) => @core.Answer::backend(e)
+  }
 }
 
 ///|
@@ -629,19 +649,24 @@ async fn capture_run_output(handle : String) -> String {
   match capture_screen(handle) {
     Ok(content) => content
     Err(e) if e.contains("too_large") =>
-      match
-        rex_json([
-          "block", "call", "-s", handle, "-b", handle, "format", "{\"format\":\"text\",\"trim\":true,\"max_bytes\":983040}",
-        ]) {
-        Ok(formatted) =>
-          match json_obj(Some(formatted)) {
-            Some(m) => json_str(m.get("content"))
-            None => ""
-          }
+      match capture_screen(handle, max_bytes=983040) {
+        Ok(content) => content
         Err(_) => ""
       }
     Err(_) => ""
   }
+}
+
+///|
+async fn finish_run(
+  handle : String,
+  exit_code : Int32?,
+  timed_out : Bool,
+) -> @core.Answer {
+  let output = capture_run_output(handle)
+  close_block_best_effort(handle)
+  unmark_run_block(handle)
+  @core.Answer::TerminalRan(exit_code~, timed_out~, output~)
 }
 
 ///|
@@ -652,62 +677,25 @@ async fn handle_terminal_run(
   group : String?,
   timeout : Int32?,
 ) -> @core.Answer {
-  let label = match group {
-    Some(g) if g != "" => g
-    _ => "factorium"
-  }
-  let sid = match ensure_session(label) {
-    Ok(id) => id
-    Err(e) => return @core.Answer::backend(e)
-  }
-  let made = match
-    rex_json([
-      "window",
-      "new",
-      "-s",
-      sid,
-      title,
-      "-c",
-      dir,
-      "--focus=false",
-      "--keep-open",
-      "--json",
-      "--",
+  let handle = match
+    open_window(dir, title, group, true, [
       "/bin/sh",
       "-c",
       @core.run_shell_wrapper(),
       "_",
       command,
     ]) {
-    Ok(v) => v
+    Ok(id) => id
     Err(e) => return @core.Answer::backend(e)
   }
-  let handle = extract_block_id(made)
-  if handle == "" {
-    return @core.Answer::backend(
-      "rex window new returned no block_id: \{made.stringify()}",
-    )
-  }
   mark_run_block(handle)
-  let deadline : Int64? = match timeout {
-    Some(secs) => Some(@async.now() + secs.to_int64() * 1000L)
-    None => None
-  }
-  while true {
+  let deadline : Int64? = timeout.map(s => @async.now() + s.to_int64() * 1000L)
+  for ;; {
     match
       rex_json(["block", "call", "-s", handle, "-b", handle, "process", "{}"]) {
       Ok(v) =>
         match @core.process_state(v) {
-          Exited(exit_code~) => {
-            let output = capture_run_output(handle)
-            close_block_best_effort(handle)
-            unmark_run_block(handle)
-            return @core.Answer::TerminalRan(
-              exit_code~,
-              timed_out=false,
-              output~,
-            )
-          }
+          Exited(exit_code~) => return finish_run(handle, exit_code, false)
           Running => ()
         }
       Err(e) if @core.is_not_found_error(e) => {
@@ -726,28 +714,15 @@ async fn handle_terminal_run(
     }
     match deadline {
       Some(dl) => {
-        let now = @async.now()
-        if now >= dl {
-          let output = capture_run_output(handle)
-          close_block_best_effort(handle)
-          unmark_run_block(handle)
-          return @core.Answer::TerminalRan(
-            exit_code=None,
-            timed_out=true,
-            output~,
-          )
+        let rem = dl - @async.now()
+        if rem <= 0L {
+          return finish_run(handle, None, true)
         }
-        let rem = dl - now
-        let ms = if rem < 200L { rem.to_int() } else { 200 }
-        if ms > 0 {
-          @async.sleep(ms)
-        }
+        @async.sleep(if rem < 200L { rem.to_int() } else { 200 })
       }
       None => @async.sleep(200)
     }
   }
-  unmark_run_block(handle)
-  @core.Answer::TerminalRan(exit_code=None, timed_out=false, output="")
 }
 
 ///|
@@ -756,10 +731,7 @@ async fn handle_terminal_list() -> @core.Answer {
     Ok(t) => t
     Err(e) => return @core.Answer::backend(e)
   }
-  let live_handles : Array[String] = []
-  for t in terms {
-    live_handles.push(t.handle)
-  }
+  let live_handles = terms.map(t => t.handle)
   let excluded : Array[String] = []
   for pair in read_run_blocks() {
     if live_handles.contains(pair.1) {
@@ -801,11 +773,16 @@ async fn is_process_running(handle : String) -> Result[Bool, String] {
 }
 
 ///|
-async fn capture_screen(handle : String) -> Result[String, String] {
+async fn capture_screen(
+  handle : String,
+  max_bytes? : Int32,
+) -> Result[String, String] {
+  let payload = match max_bytes {
+    Some(n) => "{\"format\":\"text\",\"trim\":true,\"max_bytes\":\{n}}"
+    None => "{\"format\":\"text\",\"trim\":true}"
+  }
   let formatted = match
-    rex_json([
-      "block", "call", "-s", handle, "-b", handle, "format", "{\"format\":\"text\",\"trim\":true}",
-    ]) {
+    rex_json(["block", "call", "-s", handle, "-b", handle, "format", payload]) {
     Ok(v) => v
     Err(e) => return Err(e)
   }

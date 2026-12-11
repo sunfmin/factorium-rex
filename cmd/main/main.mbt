@@ -308,62 +308,34 @@ fn parse_worktree(args : @argparse.Matches) -> Result[@core.Request, String] {
 fn parse_terminal(args : @argparse.Matches) -> Result[@core.Request, String] {
   let verb = value(args, "verb")
   match verb {
-    "open" => {
-      let dir = match required(args, "dir", "terminal open") {
+    "open" | "run" => {
+      let label = "terminal \{verb}"
+      let dir = match required(args, "dir", label) {
         Ok(v) => v
         Err(e) => return Err(e)
       }
-      let title = match required(args, "title", "terminal open") {
+      let title = match required(args, "title", label) {
         Ok(v) => v
         Err(e) => return Err(e)
       }
-      let command = match required(args, "command", "terminal open") {
+      let command = match required(args, "command", label) {
         Ok(v) => v
         Err(e) => return Err(e)
       }
-      Ok(
-        @core.Request::TerminalOpen(
-          dir~,
-          title~,
-          command~,
-          group=optional_value(args, "group"),
-        ),
-      )
-    }
-    "run" => {
-      let dir = match required(args, "dir", "terminal run") {
-        Ok(v) => v
-        Err(e) => return Err(e)
-      }
-      let title = match required(args, "title", "terminal run") {
-        Ok(v) => v
-        Err(e) => return Err(e)
-      }
-      let command = match required(args, "command", "terminal run") {
-        Ok(v) => v
-        Err(e) => return Err(e)
-      }
-      let timeout : Int32? = match optional_value(args, "timeout") {
-        None => None
-        Some(raw) =>
-          if raw == "" {
-            return Err("`--timeout` must be a positive integer")
-          } else {
-            match @core.parse_positive(raw, 1) {
-              Some(n) => Some(n)
-              None => return Err("`--timeout` must be a positive integer")
+      let group = optional_value(args, "group")
+      if verb == "open" {
+        Ok(@core.Request::TerminalOpen(dir~, title~, command~, group~))
+      } else {
+        let timeout : Int32? = match optional_value(args, "timeout") {
+          None => None
+          Some(raw) =>
+            match @core.parse_positive(raw, 0) {
+              Some(n) if n > 0 => Some(n)
+              _ => return Err("`--timeout` must be a positive integer")
             }
-          }
+        }
+        Ok(@core.Request::TerminalRun(dir~, title~, command~, group~, timeout~))
       }
-      Ok(
-        @core.Request::TerminalRun(
-          dir~,
-          title~,
-          command~,
-          group=optional_value(args, "group"),
-          timeout~,
-        ),
-      )
     }
     "ready" => {
       let handle = match required(args, "handle", "terminal ready") {
