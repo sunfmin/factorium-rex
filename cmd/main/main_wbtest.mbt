@@ -87,6 +87,9 @@ async fn fake_env(tag : String) -> (String, String, String, String) {
   )
   let script = "\{dir}/fake-rex.sh"
   let close_log = "\{dir}/closed.log"
+  let events_log = "\{dir}/events.log"
+  let send_log = "\{dir}/send.bin"
+  let chunk_tmp = "\{dir}/chunk.tmp"
   let body =
     $|#!/bin/sh
     $|if [ "$1" = "-S" ]; then shift 2; fi
@@ -146,14 +149,19 @@ async fn fake_env(tag : String) -> (String, String, String, String) {
     $|        esac
     $|        ;;
     $|      program_status)
+    $|        state=idle
     $|        case "$handle" in
-    $|          *working*)
-    $|            echo '{"records":[{"state":"working","updated_at":"2026-12-11T00:00:00Z"}]}'
-    $|            ;;
-    $|          *)
-    $|            echo '{"records":[{"state":"idle","updated_at":"2026-12-11T00:00:00Z"}]}'
-    $|            ;;
+    $|          *working*) state=working ;;
+    $|          *interrupt*) grep -q '^KEY:enter$' "\{events_log}" 2>/dev/null && state=working ;;
     $|        esac
+    $|        printf '{"records":[{"state":"%s","updated_at":"2026-12-11T00:00:00Z"}]}\{"\\n"}' "$state"
+    $|        ;;
+    $|      modes)
+    $|        bp=true
+    $|        case "$handle" in
+    $|          *plain*) bp=false ;;
+    $|        esac
+    $|        printf '{"modes":[{"name":"bracketed_paste","number":2004,"set":%s}]}\{"\\n"}' "$bp"
     $|        ;;
     $|      format)
     $|        printf '%s\{"\\n"}' '{"content":"line1\{"\\n"}line2\{"\\n"}"}'
@@ -173,7 +181,22 @@ async fn fake_env(tag : String) -> (String, String, String, String) {
     $|    exit 0
     $|    ;;
     $|  "send "*)
-    $|    if [ "$#" -ne 6 ] || [ "$2" != "-s" ] || [ -z "$3" ] || [ "$4" != "-b" ] || [ "$5" != "$3" ]; then
+    $|    if [ "$2" != "-s" ] || [ -z "$3" ] || [ "$4" != "-b" ] || [ "$5" != "$3" ]; then
+    $|      echo "invalid send args: $*" >&2
+    $|      exit 1
+    $|    fi
+    $|    if [ "$#" -eq 5 ]; then
+    $|      cat > "\{chunk_tmp}"
+    $|      n=$(wc -c < "\{chunk_tmp}" | tr -d ' ')
+    $|      if [ "$n" -gt 512 ]; then
+    $|        echo "send chunk exceeded 512 bytes: $n" >&2
+    $|        exit 1
+    $|      fi
+    $|      cat "\{chunk_tmp}" >> "\{send_log}"
+    $|      echo "STDIN:$n" >> "\{events_log}"
+    $|    elif [ "$#" -eq 6 ]; then
+    $|      echo "RAW:$6" >> "\{events_log}"
+    $|    else
     $|      echo "invalid send args: $*" >&2
     $|      exit 1
     $|    fi
@@ -184,6 +207,7 @@ async fn fake_env(tag : String) -> (String, String, String, String) {
     $|      echo "invalid send-key args: $*" >&2
     $|      exit 1
     $|    fi
+    $|    echo "KEY:$6" >> "\{events_log}"
     $|    exit 0
     $|    ;;
     $|  *)
@@ -602,6 +626,77 @@ async test "terminal run handles exit codes, tab close, timeout, and terminal li
     fail("expected Refused, got \{ou}")
   }
   assert_eq(faults[0].code, Usage)
+
+  @fs.remove(dir, recursive=true, allow_missing=true)
+}
+
+///|
+async test "terminal deliver and send preserve >2KB UTF-8 payloads atomically before Enter" {
+  let exe = binary()
+  let (dir, script, _, wt_root) = fake_env("utf8send")
+  let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
+  let events_log = "\{dir}/events.log"
+  let send_log = "\{dir}/send.bin"
+  async fn read_events() -> Array[String] {
+    @fs.read_text(events_log)
+    .trim()
+    .split("\n")
+    .map(v => v.to_owned())
+    .to_array()
+  }
+
+  let msg = "─".repeat(320) +
+    "\nMin:                                                 12.50µs | Max:                                                393.66ms\n" +
+    "• item … embedded \u{1b}[201~ marker\n" +
+    "Z".repeat(1200) +
+    "END"
+  let sanitized = msg.replace_all(old="\u{1b}[201~", new="")
+
+  // 1. `terminal deliver` with `--interrupt` on a bracketed-paste terminal.
+  let t0 = @async.now()
+  let (c1, o1, e1) = run(
+    [
+      "terminal", "deliver", "--handle", "block:interrupt", "--interrupt", "X", "--text",
+      msg,
+    ],
+    exe~,
+    extra_env=env,
+  )
+  let elapsed = @async.now() - t0
+  assert_eq((c1, e1), (0, ""))
+  assert_eq(@json.parse(o1), { "delivery": "submitted" })
+  assert_true(elapsed >= 50L)
+  assert_eq(@fs.read_text(send_log), "\u{1b}[200~" + sanitized + "\u{1b}[201~")
+  let ev1 = read_events()
+  assert_eq(ev1[0], "RAW:X")
+  assert_eq(ev1.last(), Some("KEY:enter"))
+  assert_true(ev1.length() > 6)
+
+  // 2. `terminal send` on a non-bracketed terminal delivers unbracketed chunks intact.
+  @fs.remove(send_log, allow_missing=true)
+  @fs.remove(events_log, allow_missing=true)
+  let (c2, o2, e2) = run(
+    ["terminal", "send", "--handle", "block:plain", "--text", msg],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((c2, e2), (0, ""))
+  assert_eq(@json.parse(o2), { "ok": true })
+  assert_eq(@fs.read_text(send_log), msg)
+  let ev2 = read_events()
+  assert_eq(ev2.last(), Some("KEY:enter"))
+  assert_true(ev2.length() > 5)
+
+  // 3. `terminal press` stays raw and unbracketed without Enter.
+  @fs.remove(events_log, allow_missing=true)
+  let (c3, o3, e3) = run(
+    ["terminal", "press", "--handle", "block:1", "--key", "q"],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((c3, e3), (0, ""))
+  assert_eq(@json.parse(o3), { "ok": true })
+  assert_eq(@fs.read_text(events_log), "RAW:q\n")
 
   @fs.remove(dir, recursive=true, allow_missing=true)
 }

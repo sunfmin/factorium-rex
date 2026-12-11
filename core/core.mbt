@@ -409,3 +409,82 @@ pub fn is_not_found_error(msg : String) -> Bool {
   lower.contains("unknown block") ||
   lower.contains("unknown session")
 }
+
+///|
+/// Reads whether DEC mode 2004 (`bracketed_paste`) is enabled in a Rex
+/// `modes` block method reply.
+pub fn bracketed_paste_enabled(json : Json) -> Bool {
+  guard json is Object(root) && root.get("modes") is Some(Array(modes)) else {
+    return false
+  }
+  for mode in modes {
+    if mode is Object(m) && m.get("set") is Some(True) {
+      if m.get("name") is Some(String("bracketed_paste")) ||
+        m.get("number") is Some(Number(2004.0, ..)) {
+        return true
+      }
+    }
+  }
+  false
+}
+
+///|
+/// Splits `text` into UTF-8-safe chunks each at most `max_chunk_bytes` UTF-8
+/// bytes (default 500, keeping two coalesced chunks under macOS's 1022-byte
+/// PTY read buffer). When `bracketed` is true, strips embedded `\x1b[201~`
+/// sequences and wraps the payload in `\x1b[200~` .. `\x1b[201~` without
+/// splitting either marker across chunks.
+pub fn prepare_send_chunks(
+  text : String,
+  bracketed~ : Bool,
+  max_chunk_bytes~ : Int32 = 500,
+) -> Array[String] {
+  if text == "" {
+    return []
+  }
+  let limit = if max_chunk_bytes < 10 { 10 } else { max_chunk_bytes.to_int() }
+  let (paste_start, paste_end) = ("\u{1b}[200~", "\u{1b}[201~")
+  let mut body = text
+  while bracketed && body.contains(paste_end) {
+    body = body.replace_all(old=paste_end, new="")
+  }
+  let chunks : Array[String] = []
+  let mut buf = StringBuilder()
+  let mut cur = 0
+  fn flush_if_full(n : Int32) -> Unit {
+    if cur + n > limit && cur > 0 {
+      chunks.push(buf.to_string())
+      buf = StringBuilder()
+      cur = 0
+    }
+  }
+
+  if bracketed {
+    buf.write_string(paste_start)
+    cur = 6
+  }
+  for ch in body {
+    let cp = ch.to_int()
+    let n = if cp <= 0x7F {
+      1
+    } else if cp <= 0x7FF {
+      2
+    } else if cp <= 0xFFFF {
+      3
+    } else {
+      4
+    }
+    flush_if_full(n)
+    buf.write_char(ch)
+    cur = cur + n
+  }
+  if bracketed {
+    flush_if_full(6)
+    buf.write_string(paste_end)
+    cur = cur + 6
+  }
+  if cur > 0 {
+    chunks.push(buf.to_string())
+  }
+  chunks
+}
