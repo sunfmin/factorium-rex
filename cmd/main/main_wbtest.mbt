@@ -104,6 +104,16 @@ async fn fake_env(tag : String) -> (String, String, String, String) {
     $|    echo '{"session_id":"session:2"}'
     $|    ;;
     $|  "window new")
+    $|    if [ "$3" != "-s" ] || [ "$4" != "session:1" ]; then
+    $|      echo "unexpected session for window new: $*" >&2
+    $|      exit 1
+    $|    fi
+    $|    for arg in "$@"; do
+    $|      if [ "$arg" = "--keep-open" ]; then
+    $|        echo "unexpected --keep-open on terminal open: $*" >&2
+    $|        exit 1
+    $|      fi
+    $|    done
     $|    echo '{"window_id":"window:1","block_id":"block:1"}'
     $|    ;;
     $|  "session inspect")
@@ -350,7 +360,7 @@ async test "worktree and terminal commands round-trip against real git and fake 
 async fn fake_run_env(tag : String) -> (String, String, String) {
   let dir = "/tmp/factorium-rex-run-test-\{tag}-\{@async.now()}"
   let wt_root = "\{dir}/worktrees"
-  @fs.mkdir(wt_root, recursive=true, allow_existing=true)
+  @fs.mkdir(dir, recursive=true, allow_existing=true)
   let script = "\{dir}/fake-rex-run.sh"
   let close_log = "\{dir}/closed.log"
   let open_log = "\{dir}/opened.log"
@@ -369,6 +379,10 @@ async fn fake_run_env(tag : String) -> (String, String, String) {
     $|  "window new")
     $|    # Verify required flags for terminal run:
     $|    # window new -s <sid> <title> -c <dir> --focus=false --keep-open --json -- /bin/sh -c <wrapper> _ <cmd>
+    $|    if [ "$3" != "-s" ] || [ "$4" != "session:1" ]; then
+    $|      echo "unexpected session for window new: $*" >&2
+    $|      exit 1
+    $|    fi
     $|    title="$5"
     $|    has_focus_false=0
     $|    has_keep_open=0
@@ -545,11 +559,14 @@ async test "terminal run handles exit codes, tab close, timeout, and terminal li
       @async.sleep(50)
     }
     assert_true(@fs.exists(polled_flag))
+    let orphan_marker = "\{wt_root}/.runs/block-orphan"
+    @fs.write_text(orphan_marker, "block:orphan", create_mode=CreateOrTruncate)
     let (cl, ol, el) = run(["terminal", "list"], exe~, extra_env=env)
     assert_eq((cl, el), (0, ""))
     assert_eq(@json.parse(ol), {
       "terminals": [{ "handle": "block:worker", "title": "web#1" }],
     })
+    assert_false(@fs.exists(orphan_marker))
     @fs.write_text("\{dir}/release.flag", "go", create_mode=CreateOrTruncate)
     let (c6, o6, e6) = run_task.wait()
     assert_eq((c6, e6), (0, ""))
