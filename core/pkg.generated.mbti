@@ -12,6 +12,8 @@ pub fn basename(String) -> String
 
 pub let binary : String
 
+pub fn bracketed_paste_enabled(@json.Json) -> Bool
+
 pub let default_ready_timeout : Int32
 
 pub let default_screen_lines : Int32
@@ -25,6 +27,8 @@ pub fn[T : @json.FromJson] optional_from(@json.Json?, @json.DecodeContext) -> T?
 pub fn[T : @json.ToJson] optional_json(T?) -> @json.Json
 
 pub fn parse_positive(String, Int32) -> Int32?
+
+pub fn prepare_send_chunks(String, bracketed~ : Bool, max_chunk_bytes? : Int32) -> Array[String]
 
 pub fn process_state(@json.Json) -> ProcessState
 

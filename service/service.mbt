@@ -153,24 +153,57 @@ fn json_obj(v : Json?) -> Map[String, Json]? {
 }
 
 ///|
-async fn run_cmd(bin : String, args : Array[String]) -> Result[CmdOut, String] {
-  let ran = @process.run(
-    bin,
-    args,
-    stdin=Empty,
-    stdout=Collect,
-    stderr=Collect,
-    accepted_exit_code=_ => true,
-  ) catch {
+async fn run_cmd(
+  bin : String,
+  args : Array[String],
+  stdin_text? : String,
+) -> Result[CmdOut, String] {
+  let mut out : CmdOut = { exit_code: 0, stdout: "", stderr: "", }
+  try {
+    let ran = match stdin_text {
+      None =>
+        @process.run(bin, args, stdin=Empty, stdout=Collect, stderr=Collect, accepted_exit_code=_ => {
+          true
+        })
+      Some(input) => {
+        let (r, w) = @process.write_to_process()
+        defer r.close()
+        let mut res : @process.ProcessResult? = None
+        @async.with_task_group(group => {
+          group.spawn_bg(async fn() {
+            defer w.close()
+            w.text.write_string(input) catch {
+              _ => ()
+            }
+          })
+          res = Some(
+            @process.run(
+              bin,
+              args,
+              stdin=Shared(r),
+              stdout=Collect,
+              stderr=Collect,
+              accepted_exit_code=_ => true,
+            ),
+          )
+        })
+        res.unwrap()
+      }
+    }
+    let stdout = ran.stdout_text() catch { _ => "" }
+    let stderr = ran.stderr_text() catch { _ => "" }
+    out = { exit_code: ran.exit_code, stdout, stderr, }
+  } catch {
     err => return Err("\{bin}: \{err}")
   }
-  let stdout = ran.stdout_text() catch { _ => "" }
-  let stderr = ran.stderr_text() catch { _ => "" }
-  Ok({ exit_code: ran.exit_code, stdout, stderr, })
+  Ok(out)
 }
 
 ///|
-async fn run_rex(args : Array[String]) -> Result[CmdOut, String] {
+async fn run_rex(
+  args : Array[String],
+  stdin_text? : String,
+) -> Result[CmdOut, String] {
   let full : Array[String] = []
   match rex_server() {
     Some(server) => {
@@ -182,7 +215,7 @@ async fn run_rex(args : Array[String]) -> Result[CmdOut, String] {
   for a in args {
     full.push(a)
   }
-  run_cmd(rex_bin(), full)
+  run_cmd(rex_bin(), full, stdin_text?)
 }
 
 ///|
@@ -846,27 +879,45 @@ async fn handle_terminal_ready(
 }
 
 ///|
-async fn send_raw(handle : String, text : String) -> Result[Unit, String] {
-  let ran = match run_rex(["send", "-s", handle, "-b", handle, text]) {
-    Ok(o) => o
-    Err(e) => return Err(e)
+async fn rex_ok(
+  args : Array[String],
+  label : String,
+  stdin_text? : String,
+) -> Result[Unit, String] {
+  match run_rex(args, stdin_text?) {
+    Ok(o) if o.exit_code == 0 => Ok(())
+    Ok(o) => Err("\{label}: \{o.stderr.trim().to_owned()}")
+    Err(e) => Err(e)
   }
-  if ran.exit_code != 0 {
-    return Err("rex send: \{ran.stderr.trim().to_owned()}")
-  }
-  Ok(())
 }
 
 ///|
-async fn send_enter(handle : String) -> Result[Unit, String] {
-  let ran = match run_rex(["send-key", "-s", handle, "-b", handle, "enter"]) {
-    Ok(o) => o
-    Err(e) => return Err(e)
+async fn send_raw(handle : String, text : String) -> Result[Unit, String] {
+  rex_ok(["send", "-s", handle, "-b", handle, text], "rex send")
+}
+
+///|
+async fn send_text_and_enter(
+  handle : String,
+  text : String,
+) -> Result[Unit, String] {
+  let bracketed = match
+    rex_json(["block", "call", "-s", handle, "-b", handle, "modes", "{}"]) {
+    Ok(v) => @core.bracketed_paste_enabled(v)
+    Err(_) => false
   }
-  if ran.exit_code != 0 {
-    return Err("rex send-key enter: \{ran.stderr.trim().to_owned()}")
+  for chunk in @core.prepare_send_chunks(text, bracketed~) {
+    match
+      rex_ok(["send", "-s", handle, "-b", handle], "rex send", stdin_text=chunk) {
+      Ok(_) => ()
+      Err(e) => return Err(e)
+    }
   }
-  Ok(())
+  @async.sleep(80)
+  rex_ok(
+    ["send-key", "-s", handle, "-b", handle, "enter"],
+    "rex send-key enter",
+  )
 }
 
 ///|
@@ -893,11 +944,7 @@ async fn handle_terminal_deliver(
     }
     settle_brief(handle, 1000)
   }
-  match send_raw(handle, text) {
-    Ok(_) => ()
-    Err(e) => return @core.Answer::backend(e)
-  }
-  match send_enter(handle) {
+  match send_text_and_enter(handle, text) {
     Ok(_) => ()
     Err(e) => return @core.Answer::backend(e)
   }
@@ -934,13 +981,9 @@ pub async fn handle(request : @core.Request) -> @core.Answer {
       handle_terminal_run(dir, title, command, group, timeout)
     TerminalReady(handle~, timeout~) => handle_terminal_ready(handle, timeout)
     TerminalSend(handle~, text~) =>
-      match send_raw(handle, text) {
+      match send_text_and_enter(handle, text) {
+        Ok(_) => @core.Answer::Ok
         Err(e) => @core.Answer::backend(e)
-        Ok(_) =>
-          match send_enter(handle) {
-            Ok(_) => @core.Answer::Ok
-            Err(e) => @core.Answer::backend(e)
-          }
       }
     TerminalPress(handle~, key~) =>
       match send_raw(handle, key) {

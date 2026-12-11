@@ -92,3 +92,90 @@ test "TerminalRan answer round-trips JSON and exits 0" {
   })
   assert_eq(@json.from_json(timed_json), timed)
 }
+
+///|
+fn utf8_byte_len(s : String) -> Int32 {
+  let mut n = 0
+  for ch in s {
+    let cp = ch.to_int()
+    n = n +
+      (if cp <= 0x7F {
+        1
+      } else if cp <= 0x7FF {
+        2
+      } else if cp <= 0xFFFF {
+        3
+      } else {
+        4
+      })
+  }
+  n
+}
+
+///|
+test "bracketed_paste_enabled reads mode 2004 from Rex modes JSON" {
+  let off : Json = {
+    "modes": [
+      { "name": "wraparound", "number": 7, "set": true },
+      { "name": "bracketed_paste", "number": 2004, "set": false },
+    ],
+  }
+  assert_false(@core.bracketed_paste_enabled(off))
+  let by_name : Json = { "modes": [{ "name": "bracketed_paste", "set": true }] }
+  assert_true(@core.bracketed_paste_enabled(by_name))
+  let by_num : Json = { "modes": [{ "number": 2004, "set": true }] }
+  assert_true(@core.bracketed_paste_enabled(by_num))
+  assert_false(@core.bracketed_paste_enabled(Json::empty_object()))
+}
+
+///|
+test "prepare_send_chunks brackets, sanitizes, and chunks UTF-8 safely" {
+  assert_eq(@core.prepare_send_chunks("", bracketed=true), [])
+  assert_eq(@core.prepare_send_chunks("hi", bracketed=false), ["hi"])
+  assert_eq(@core.prepare_send_chunks("hi", bracketed=true), [
+    "\u{1b}[200~hi\u{1b}[201~",
+  ])
+  // Strips embedded and nested end-paste markers only when bracketed.
+  assert_eq(
+    @core.prepare_send_chunks(
+      "a\u{1b}[201~b\u{1b}[20\u{1b}[201~1~c",
+      bracketed=true,
+    ),
+    ["\u{1b}[200~abc\u{1b}[201~"],
+  )
+  assert_eq(@core.prepare_send_chunks("a\u{1b}[201~b", bracketed=false), [
+    "a\u{1b}[201~b",
+  ])
+  // Tight boundary: 2-byte µ, 3-byte ─, 4-byte 🚀, and separate closing marker.
+  let tight = @core.prepare_send_chunks(
+    "123µ─🚀",
+    bracketed=true,
+    max_chunk_bytes=10,
+  )
+  assert_eq(tight.join(""), "\u{1b}[200~123µ─🚀\u{1b}[201~")
+  for chunk in tight {
+    assert_true(utf8_byte_len(chunk) <= 10)
+  }
+  assert_eq(tight.last(), Some("\u{1b}[201~"))
+
+  // Long (>2 KB) message containing 12.50µs and box-drawing characters.
+  let report = "─".repeat(300) +
+    "Min:                                                 12.50µs | Max: 393.66ms\n" +
+    "• item … " +
+    "a".repeat(1200) +
+    "END"
+  assert_true(utf8_byte_len(report) > 2048)
+  for bracketed in [true, false] {
+    let chunks = @core.prepare_send_chunks(report, bracketed~)
+    assert_true(chunks.length() > 4)
+    for chunk in chunks {
+      assert_true(utf8_byte_len(chunk) <= 500)
+    }
+    let joined = chunks.join("")
+    if bracketed {
+      assert_eq(joined, "\u{1b}[200~" + report + "\u{1b}[201~")
+    } else {
+      assert_eq(joined, report)
+    }
+  }
+}
