@@ -56,19 +56,6 @@ test "process_state parses running, normal exit, and signal exit" {
 }
 
 ///|
-test "filter_worker_terminals excludes transient run blocks" {
-  let terms : Array[@core.TerminalEntry] = [
-    { handle: "block:worker", title: "web#1", },
-    { handle: "block:run-1", title: "landing web#1", },
-    { handle: "block:worker-2", title: "web#2", },
-  ]
-  assert_eq(@core.filter_worker_terminals(terms, ["block:run-1"]), [
-    { handle: "block:worker", title: "web#1", },
-    { handle: "block:worker-2", title: "web#2", },
-  ])
-}
-
-///|
 test "is_not_found_error and run_shell_wrapper" {
   assert_true(@core.is_not_found_error("Error: block not_found"))
   assert_true(@core.is_not_found_error("Session Not Found"))

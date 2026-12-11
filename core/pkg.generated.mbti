@@ -16,8 +16,6 @@ pub let default_ready_timeout : Int32
 
 pub let default_screen_lines : Int32
 
-pub fn filter_worker_terminals(Array[TerminalEntry], Array[String]) -> FixedArray[TerminalEntry]
-
 pub fn is_factorium_session(String) -> Bool
 
 pub fn is_not_found_error(String) -> Bool

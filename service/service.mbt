@@ -123,10 +123,6 @@ async fn unmark_run_block(handle : String) -> Unit {
 ///|
 async fn read_run_blocks() -> Array[(String, String)] {
   let dir = runs_dir()
-  let exists = @fs.exists(dir) catch { _ => false }
-  if !exists {
-    return []
-  }
   let entries = @fs.readdir(dir) catch { _ => return [] }
   let out : Array[(String, String)] = []
   for name in entries {
@@ -479,7 +475,7 @@ async fn clear_worktree_terminals(path : String) -> Unit {
   for t in terms {
     match block_cwd(t.handle) {
       Some(cwd) if cwd == path || cwd.has_prefix(prefix) => {
-        let _ = run_rex(["block", "close", "-s", t.handle, t.handle])
+        let _ = close_block(t.handle)
       }
       _ => ()
     }
@@ -588,8 +584,12 @@ fn extract_block_id(made : Json) -> String {
 }
 
 ///|
-async fn close_block_best_effort(handle : String) -> Unit {
-  let _ = run_rex(["block", "close", "-s", handle, handle])
+async fn close_block(handle : String) -> Result[Unit, String] {
+  match run_rex(["block", "close", "-s", handle, handle]) {
+    Ok(o) if o.exit_code == 0 || @core.is_not_found_error(o.stderr) => Ok(())
+    Ok(o) => Err("rex block close: \{o.stderr.trim().to_owned()}")
+    Err(e) => Err(e)
+  }
 }
 
 ///|
@@ -664,7 +664,7 @@ async fn finish_run(
   timed_out : Bool,
 ) -> @core.Answer {
   let output = capture_run_output(handle)
-  close_block_best_effort(handle)
+  let _ = close_block(handle)
   unmark_run_block(handle)
   @core.Answer::TerminalRan(exit_code~, timed_out~, output~)
 }
@@ -691,14 +691,11 @@ async fn handle_terminal_run(
   mark_run_block(handle)
   let deadline : Int64? = timeout.map(s => @async.now() + s.to_int64() * 1000L)
   for ;; {
-    match
-      rex_json(["block", "call", "-s", handle, "-b", handle, "process", "{}"]) {
-      Ok(v) =>
-        match @core.process_state(v) {
-          Exited(exit_code~) => return finish_run(handle, exit_code, false)
-          Running => ()
-        }
-      Err(e) if @core.is_not_found_error(e) => {
+    match query_process_state(handle) {
+      Ok(Some(Exited(exit_code~))) =>
+        return finish_run(handle, exit_code, false)
+      Ok(Some(Running)) => ()
+      Ok(None) => {
         unmark_run_block(handle)
         return @core.Answer::TerminalRan(
           exit_code=None,
@@ -707,7 +704,7 @@ async fn handle_terminal_run(
         )
       }
       Err(e) => {
-        close_block_best_effort(handle)
+        let _ = close_block(handle)
         unmark_run_block(handle)
         return @core.Answer::backend(e)
       }
@@ -743,7 +740,9 @@ async fn handle_terminal_list() -> @core.Answer {
     }
   }
   @core.Answer::Terminals(
-    terminals=@core.filter_worker_terminals(terms, excluded),
+    terminals=FixedArray::from_iter(
+      terms.iter().filter(t => !excluded.contains(t.handle)),
+    ),
   )
 }
 
@@ -759,15 +758,22 @@ async fn query_program_status(handle : String) -> String? {
 }
 
 ///|
-async fn is_process_running(handle : String) -> Result[Bool, String] {
+async fn query_process_state(
+  handle : String,
+) -> Result[@core.ProcessState?, String] {
   match
     rex_json(["block", "call", "-s", handle, "-b", handle, "process", "{}"]) {
-    Ok(v) =>
-      match @core.process_state(v) {
-        Running => Ok(true)
-        Exited(..) => Ok(false)
-      }
-    Err(e) if @core.is_not_found_error(e) => Ok(false)
+    Ok(v) => Ok(Some(@core.process_state(v)))
+    Err(e) if @core.is_not_found_error(e) => Ok(None)
+    Err(e) => Err(e)
+  }
+}
+
+///|
+async fn is_process_running(handle : String) -> Result[Bool, String] {
+  match query_process_state(handle) {
+    Ok(Some(Running)) => Ok(true)
+    Ok(_) => Ok(false)
     Err(e) => Err(e)
   }
 }
@@ -949,13 +955,8 @@ pub async fn handle(request : @core.Request) -> @core.Answer {
     TerminalScreen(handle~, lines~) => handle_terminal_screen(handle, lines)
     TerminalList => handle_terminal_list()
     TerminalClose(handle~) =>
-      match run_rex(["block", "close", "-s", handle, handle]) {
-        Ok(o) if o.exit_code == 0 => @core.Answer::Ok
-        Ok(o) if @core.is_not_found_error(o.stderr) => @core.Answer::Ok
-        Ok(o) =>
-          @core.Answer::backend(
-            "rex block close: \{o.stderr.trim().to_owned()}",
-          )
+      match close_block(handle) {
+        Ok(_) => @core.Answer::Ok
         Err(e) => @core.Answer::backend(e)
       }
   }

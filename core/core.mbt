@@ -409,15 +409,3 @@ pub fn is_not_found_error(msg : String) -> Bool {
   lower.contains("unknown block") ||
   lower.contains("unknown session")
 }
-
-///|
-/// Filters out transient run blocks from a list of factorium terminals so
-/// `terminal list` only reports worker terminals.
-pub fn filter_worker_terminals(
-  terminals : Array[TerminalEntry],
-  excluded_handles : Array[String],
-) -> FixedArray[TerminalEntry] {
-  FixedArray::from_iter(
-    terminals.iter().filter(t => !excluded_handles.contains(t.handle)),
-  )
-}

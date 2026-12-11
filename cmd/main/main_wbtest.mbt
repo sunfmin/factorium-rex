@@ -459,85 +459,72 @@ async test "terminal run handles exit codes, tab close, timeout, and terminal li
   let (dir, script, wt_root) = fake_run_env("cases")
   let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
 
-  // 1. Normal exit 0: captures output and closes block.
-  let (c1, o1, e1) = run(
-    [
-      "terminal", "run", "--dir", dir, "--title", "run-ok", "--command", "echo hi",
-      "--group", "factorium:web",
-    ],
-    exe~,
-    extra_env=env,
-  )
-  assert_eq((c1, e1), (0, ""))
-  assert_eq(@json.parse(o1), {
-    "exit_code": 0,
-    "timed_out": false,
-    "output": "out:block:run-ok\n",
-  })
-
-  // 2. Non-zero exit (Ctrl+C -> 130): returns promptly with exit_code 130.
-  let (c2, o2, e2) = run(
-    [
-      "terminal", "run", "--dir", dir, "--title", "run-ctrlc", "--command", "sleep 60",
-      "--group", "factorium:web",
-    ],
-    exe~,
-    extra_env=env,
-  )
-  assert_eq((c2, e2), (0, ""))
-  assert_eq(@json.parse(o2), {
-    "exit_code": 130,
-    "timed_out": false,
-    "output": "out:block:run-ctrlc\n",
-  })
-
-  // 3. Signal exit (Rex exit_code -1 -> null): returns exit_code null, timed_out false.
-  let (c3, o3, e3) = run(
-    [
-      "terminal", "run", "--dir", dir, "--title", "run-signal", "--command", "sleep 60",
-      "--group", "factorium:web",
-    ],
-    exe~,
-    extra_env=env,
-  )
-  assert_eq((c3, e3), (0, ""))
-  assert_eq(@json.parse(o3), {
-    "exit_code": Json::null(),
-    "timed_out": false,
-    "output": "out:block:run-signal\n",
-  })
-
-  // 4. User closed tab (block not_found): returns promptly with null exit_code, timed_out false.
-  let (c4, o4, e4) = run(
-    [
-      "terminal", "run", "--dir", dir, "--title", "run-closed", "--command", "sleep 60",
-      "--group", "factorium:web",
-    ],
-    exe~,
-    extra_env=env,
-  )
-  assert_eq((c4, e4), (0, ""))
-  assert_eq(@json.parse(o4), {
-    "exit_code": Json::null(),
-    "timed_out": false,
-    "output": "",
-  })
-
-  // 5. Timeout: captures output, closes block, returns timed_out: true.
-  let (c5, o5, e5) = run(
-    [
-      "terminal", "run", "--dir", dir, "--title", "run-timeout", "--command", "sleep 60",
-      "--group", "factorium:web", "--timeout", "1",
-    ],
-    exe~,
-    extra_env=env,
-  )
-  assert_eq((c5, e5), (0, ""))
-  assert_eq(@json.parse(o5), {
-    "exit_code": Json::null(),
-    "timed_out": true,
-    "output": "out:block:run-timeout\n",
-  })
+  // 1-5. Normal exit, Ctrl+C (130), signal (-1 -> null), tab close (not_found), timeout.
+  let cases : Array[(String, String, String?, Json)] = [
+    (
+      "run-ok",
+      "echo hi",
+      None,
+      { "exit_code": 0, "timed_out": false, "output": "out:block:run-ok\n" },
+    ),
+    (
+      "run-ctrlc",
+      "sleep 60",
+      None,
+      {
+        "exit_code": 130,
+        "timed_out": false,
+        "output": "out:block:run-ctrlc\n",
+      },
+    ),
+    (
+      "run-signal",
+      "sleep 60",
+      None,
+      {
+        "exit_code": Json::null(),
+        "timed_out": false,
+        "output": "out:block:run-signal\n",
+      },
+    ),
+    (
+      "run-closed",
+      "sleep 60",
+      None,
+      { "exit_code": Json::null(), "timed_out": false, "output": "" },
+    ),
+    (
+      "run-timeout",
+      "sleep 60",
+      Some("1"),
+      {
+        "exit_code": Json::null(),
+        "timed_out": true,
+        "output": "out:block:run-timeout\n",
+      },
+    ),
+  ]
+  for c in cases {
+    let args : Array[String] = [
+      "terminal",
+      "run",
+      "--dir",
+      dir,
+      "--title",
+      c.0,
+      "--command",
+      c.1,
+      "--group",
+      "factorium:web",
+    ]
+    if c.2 is Some(secs) {
+      args.push("--timeout")
+      args.push(secs)
+    }
+    let (code, out, err) = run(args, exe~, extra_env=env)
+    assert_eq((code, err), (0, ""))
+    assert_eq(@json.parse(out), c.3)
+  }
 
   // 6. Active transient run block is excluded from `terminal list` while running,
   // and its tracking file is removed once it finishes.
