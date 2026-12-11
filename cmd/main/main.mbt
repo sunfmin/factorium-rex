@@ -82,14 +82,17 @@ impl @help.Command for Command with fn help(self) {
         "terminal",
         group=by_the_agent,
         text=(
-          #|Opens, inspects, types at, lists and closes Rex terminal blocks.
+          #|Opens, runs, inspects, types at, lists and closes Rex terminal blocks.
           #|
-          #|Answers one JSON object per verb: `{"handle": "…"}` for `open`, `{"delivery": "submitted"|"queued"}` for `deliver`, `{"status": "running", "lines": […]}` or `{"status": "exited"}` for `screen`, `{"terminals": [{"handle", "title"}]}` for `list`, and `{"ok": true}` for `ready`, `send`, `press` and `close`.
+          #|Answers one JSON object per verb: `{"handle": "…"}` for `open`, `{"exit_code": <int|null>, "timed_out": <bool>, "output": "…"}` for `run`, `{"delivery": "submitted"|"queued"}` for `deliver`, `{"status": "running", "lines": […]}` or `{"status": "exited"}` for `screen`, `{"terminals": [{"handle", "title"}]}` for `list`, and `{"ok": true}` for `ready`, `send`, `press` and `close`.
         ),
         args=[
           @help.Arg::positional("verb", help="The terminal operation to run.", values=[
             (
               "open", "Opens a Rex window in session `--group` (default `factorium`) running `--command`.",
+            ),
+            (
+              "run", "Runs `--command` in a non-focused Rex window, waits for exit or `--timeout`, captures output, and closes it.",
             ),
             (
               "ready", "Waits for `--handle` to be running and settled (or report OSC 7501 `idle`).",
@@ -103,23 +106,23 @@ impl @help.Command for Command with fn help(self) {
             ),
             ("screen", "Reads the rendered screen of `--handle`."),
             (
-              "list", "Lists live terminals across `factorium` and `factorium:*` Rex sessions.",
+              "list", "Lists live worker terminals across `factorium` and `factorium:*` Rex sessions (excluding transient `run` blocks).",
             ),
             ("close", "Closes `--handle`."),
           ]),
           @help.Arg::option(
             "dir",
-            help="Working directory (for `open`).",
+            help="Working directory (for `open` or `run`).",
             value_name="PATH",
           ),
           @help.Arg::option(
             "title",
-            help="Window title (for `open`).",
+            help="Window title (for `open` or `run`).",
             value_name="TITLE",
           ),
           @help.Arg::option(
             "command",
-            help="Command line to run (for `open`).",
+            help="Command line to run (for `open` or `run`).",
             value_name="LINE",
           ),
           @help.Arg::option(
@@ -134,7 +137,7 @@ impl @help.Command for Command with fn help(self) {
           ),
           @help.Arg::option(
             "timeout",
-            help="Wait timeout in seconds (for `ready`, default 60).",
+            help="Wait timeout in seconds (for `ready`, default 60; optional for `run`).",
             value_name="SECS",
           ),
           @help.Arg::option(
@@ -324,6 +327,41 @@ fn parse_terminal(args : @argparse.Matches) -> Result[@core.Request, String] {
           title~,
           command~,
           group=optional_value(args, "group"),
+        ),
+      )
+    }
+    "run" => {
+      let dir = match required(args, "dir", "terminal run") {
+        Ok(v) => v
+        Err(e) => return Err(e)
+      }
+      let title = match required(args, "title", "terminal run") {
+        Ok(v) => v
+        Err(e) => return Err(e)
+      }
+      let command = match required(args, "command", "terminal run") {
+        Ok(v) => v
+        Err(e) => return Err(e)
+      }
+      let timeout : Int32? = match optional_value(args, "timeout") {
+        None => None
+        Some(raw) =>
+          if raw == "" {
+            return Err("`--timeout` must be a positive integer")
+          } else {
+            match @core.parse_positive(raw, 1) {
+              Some(n) => Some(n)
+              None => return Err("`--timeout` must be a positive integer")
+            }
+          }
+      }
+      Ok(
+        @core.Request::TerminalRun(
+          dir~,
+          title~,
+          command~,
+          group=optional_value(args, "group"),
+          timeout~,
         ),
       )
     }
