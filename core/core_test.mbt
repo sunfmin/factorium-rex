@@ -94,6 +94,72 @@ test "TerminalRan answer round-trips JSON and exits 0" {
 }
 
 ///|
+test "Answer wire JSON round-trips all variants and rejects malformed payloads" {
+  let cases : Array[(@core.Answer, Json)] = [
+    (
+      @core.Answer::Doctor(findings=[{ finding: "no rex", fix: "install rex", }]),
+      { "findings": [{ "finding": "no rex", "fix": "install rex" }] },
+    ),
+    (@core.Answer::Ok, { "ok": true }),
+    (@core.Answer::WorktreeCreated(path="/wt/1"), { "path": "/wt/1" }),
+    (
+      @core.Answer::Worktrees(worktrees=[
+        { path: "/wt/1", name: "web#1", comment: "c", },
+      ]),
+      { "worktrees": [{ "path": "/wt/1", "name": "web#1", "comment": "c" }] },
+    ),
+    (@core.Answer::TerminalOpened(handle="block:1"), { "handle": "block:1" }),
+    (@core.Answer::Delivered(delivery="submitted"), { "delivery": "submitted" }),
+    (
+      @core.Answer::ScreenRunning(lines=["a", "b"]),
+      { "status": "running", "lines": ["a", "b"] },
+    ),
+    (@core.Answer::ScreenExited, { "status": "exited" }),
+    (
+      @core.Answer::Terminals(terminals=[{ handle: "block:1", title: "web#1", }]),
+      { "terminals": [{ "handle": "block:1", "title": "web#1" }] },
+    ),
+    (
+      @core.Answer::Refused(error="bad", faults=[
+        { code: Usage, message: "bad", fix: "help", },
+        { code: Backend, message: "err", fix: "doctor", },
+      ]),
+      {
+        "error": "bad",
+        "faults": [
+          { "code": "usage", "message": "bad", "fix": "help" },
+          { "code": "backend", "message": "err", "fix": "doctor" },
+        ],
+      },
+    ),
+  ]
+  for c in cases {
+    let json = ToJson::to_json(c.0)
+    assert_eq(json, c.1)
+    assert_eq(@json.from_json(json), c.0)
+  }
+
+  // Malformed payloads are refused by FromJson.
+  let bad_answers : Array[Json] = [
+    Json::null(),
+    Json::empty_object(),
+    { "findings": [{ "finding": "missing fix" }] },
+    { "worktrees": [{ "path": "/wt/1" }] },
+    { "terminals": [{ "handle": "block:1" }] },
+    {
+      "error": "e",
+      "faults": [{ "code": "unknown", "message": "m", "fix": "f" }],
+    },
+    { "error": "e", "faults": [{ "code": 1, "message": "m", "fix": "f" }] },
+    { "error": "e", "faults": [{ "code": "usage" }] },
+  ]
+  for bad in bad_answers {
+    let parsed : @core.Answer? = Some(@json.from_json(bad)) catch { _ => None }
+    assert_eq(parsed, None)
+  }
+}
+
+///|
 fn utf8_byte_len(s : String) -> Int32 {
   let scratch : FixedArray[Byte] = FixedArray::make(4, b'\x00')
   let mut n = 0
