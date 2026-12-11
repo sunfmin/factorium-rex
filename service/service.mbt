@@ -379,8 +379,7 @@ async fn list_factorium_terminals() -> Result[
     if sid == "" || !@core.is_factorium_session(label) {
       continue
     }
-    let inspected = match
-      rex_json(["session", "inspect", "-s", sid, "--json"]) {
+    let inspected = match rex_json(["session", "inspect", sid, "--json"]) {
       Ok(v) => v
       Err(_) => continue
     }
@@ -403,9 +402,7 @@ async fn list_factorium_terminals() -> Result[
 ///|
 async fn block_cwd(handle : String) -> String? {
   let proc_json = match
-    rex_json([
-      "block", "call", "-b", handle, "com.superlogical.terminal.process", "{}",
-    ]) {
+    rex_json(["block", "call", "-s", handle, "-b", handle, "process", "{}"]) {
     Ok(v) => v
     Err(_) => return None
   }
@@ -441,7 +438,7 @@ async fn clear_worktree_terminals(path : String) -> Unit {
   for t in terms {
     match block_cwd(t.handle) {
       Some(cwd) if cwd == path || cwd.has_prefix(prefix) => {
-        let _ = run_rex(["block", "close", "-b", t.handle])
+        let _ = run_rex(["block", "close", "-s", t.handle, t.handle])
       }
       _ => ()
     }
@@ -578,8 +575,7 @@ async fn handle_terminal_open(
 async fn query_program_status(handle : String) -> String? {
   match
     rex_json([
-      "block", "call", "-b", handle, "com.superlogical.terminal.program_status",
-      "{}",
+      "block", "call", "-s", handle, "-b", handle, "program_status", "{}",
     ]) {
     Ok(v) => @core.program_status_state(v)
     Err(_) => None
@@ -589,9 +585,7 @@ async fn query_program_status(handle : String) -> String? {
 ///|
 async fn is_process_running(handle : String) -> Result[Bool, String] {
   match
-    rex_json([
-      "block", "call", "-b", handle, "com.superlogical.terminal.process", "{}",
-    ]) {
+    rex_json(["block", "call", "-s", handle, "-b", handle, "process", "{}"]) {
     Ok(v) => {
       guard json_obj(Some(v)) is Some(m) else { return Ok(true) }
       match m.get("last_exit") {
@@ -608,7 +602,7 @@ async fn is_process_running(handle : String) -> Result[Bool, String] {
 async fn capture_screen(handle : String) -> Result[String, String] {
   let formatted = match
     rex_json([
-      "block", "call", "-b", handle, "com.superlogical.terminal.format", "{\"format\":\"text\",\"trim\":true}",
+      "block", "call", "-s", handle, "-b", handle, "format", "{\"format\":\"text\",\"trim\":true}",
     ]) {
     Ok(v) => v
     Err(e) => return Err(e)
@@ -667,7 +661,7 @@ async fn handle_terminal_ready(
 
 ///|
 async fn send_raw(handle : String, text : String) -> Result[Unit, String] {
-  let ran = match run_rex(["send", "-b", handle, text]) {
+  let ran = match run_rex(["send", "-s", handle, "-b", handle, text]) {
     Ok(o) => o
     Err(e) => return Err(e)
   }
@@ -679,7 +673,7 @@ async fn send_raw(handle : String, text : String) -> Result[Unit, String] {
 
 ///|
 async fn send_enter(handle : String) -> Result[Unit, String] {
-  let ran = match run_rex(["send-key", "-b", handle, "enter"]) {
+  let ran = match run_rex(["send-key", "-s", handle, "-b", handle, "enter"]) {
     Ok(o) => o
     Err(e) => return Err(e)
   }
@@ -778,7 +772,7 @@ pub async fn handle(request : @core.Request) -> @core.Answer {
         Err(e) => @core.Answer::backend(e)
       }
     TerminalClose(handle~) =>
-      match run_rex(["block", "close", "-b", handle]) {
+      match run_rex(["block", "close", "-s", handle, handle]) {
         Ok(o) if o.exit_code == 0 => @core.Answer::Ok
         Ok(o) if is_not_found_error(o.stderr) => @core.Answer::Ok
         Ok(o) =>

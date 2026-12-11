@@ -86,6 +86,7 @@ async fn fake_env(tag : String) -> (String, String, String, String) {
     stderr=Collect,
   )
   let script = "\{dir}/fake-rex.sh"
+  let close_log = "\{dir}/closed.log"
   let body =
     $|#!/bin/sh
     $|if [ "$1" = "-S" ]; then shift 2; fi
@@ -106,22 +107,36 @@ async fn fake_env(tag : String) -> (String, String, String, String) {
     $|    echo '{"window_id":"window:1","block_id":"block:1"}'
     $|    ;;
     $|  "session inspect")
+    $|    if [ "$#" -ne 4 ] || [ "${3#-}" != "$3" ] || [ -z "$3" ] || [ "$4" != "--json" ]; then
+    $|      echo "invalid session inspect args: $*" >&2
+    $|      exit 1
+    $|    fi
     $|    echo '{"session_id":"session:1","label":"factorium:web","windows":[{"window_id":"window:1","label":"web#1","focused_block_id":"block:1"}]}'
     $|    ;;
     $|  "block call")
-    $|    case "$*" in
-    $|      *exited*terminal.process*)
-    $|        echo '{"last_exit":{"exit_code":0}}'
+    $|    if [ "$#" -ne 8 ] || [ "$3" != "-s" ] || [ -z "$4" ] || [ "$5" != "-b" ] || [ "$6" != "$4" ]; then
+    $|      echo "invalid block call args: $*" >&2
+    $|      exit 1
+    $|    fi
+    $|    handle="$4"
+    $|    method="$7"
+    $|    case "$method" in
+    $|      process)
+    $|        case "$handle" in
+    $|          *exited*)
+    $|            echo '{"last_exit":{"exit_code":0}}'
+    $|            ;;
+    $|          *missing*)
+    $|            echo "Error: block not_found" >&2
+    $|            exit 1
+    $|            ;;
+    $|          *)
+    $|            echo '{"last_exit":null,"child":{"pid":1,"user_id":501,"name":"claude","cwd":"\{wt_root}/web/web-1"}}'
+    $|            ;;
+    $|        esac
     $|        ;;
-    $|      *missing*terminal.process*)
-    $|        echo "Error: block not_found" >&2
-    $|        exit 1
-    $|        ;;
-    $|      *terminal.process*)
-    $|        echo '{"last_exit":null,"child":{"pid":1,"user_id":501,"name":"claude","cwd":"/tmp"}}'
-    $|        ;;
-    $|      *terminal.program_status*)
-    $|        case "$*" in
+    $|      program_status)
+    $|        case "$handle" in
     $|          *working*)
     $|            echo '{"records":[{"state":"working","updated_at":"2026-12-11T00:00:00Z"}]}'
     $|            ;;
@@ -130,12 +145,35 @@ async fn fake_env(tag : String) -> (String, String, String, String) {
     $|            ;;
     $|        esac
     $|        ;;
-    $|      *terminal.format*)
+    $|      format)
     $|        printf '%s\{"\\n"}' '{"content":"line1\{"\\n"}line2\{"\\n"}"}'
+    $|        ;;
+    $|      *)
+    $|        echo "Error: block has no method $method" >&2
+    $|        exit 1
     $|        ;;
     $|    esac
     $|    ;;
-    $|  "send "*|"send-key "*|"block close"*)
+    $|  "block close")
+    $|    if [ "$#" -ne 5 ] || [ "$3" != "-s" ] || [ "${4#-}" != "$4" ] || [ -z "$4" ] || [ "$5" != "$4" ]; then
+    $|      echo "invalid block close args: $*" >&2
+    $|      exit 1
+    $|    fi
+    $|    echo "$4" >> "\{close_log}"
+    $|    exit 0
+    $|    ;;
+    $|  "send "*)
+    $|    if [ "$#" -ne 6 ] || [ "$2" != "-s" ] || [ -z "$3" ] || [ "$4" != "-b" ] || [ "$5" != "$3" ]; then
+    $|      echo "invalid send args: $*" >&2
+    $|      exit 1
+    $|    fi
+    $|    exit 0
+    $|    ;;
+    $|  "send-key "*)
+    $|    if [ "$#" -ne 6 ] || [ "$2" != "-s" ] || [ -z "$3" ] || [ "$4" != "-b" ] || [ "$5" != "$3" ] || [ -z "$6" ]; then
+    $|      echo "invalid send-key args: $*" >&2
+    $|      exit 1
+    $|    fi
     $|    exit 0
     $|    ;;
     $|  *)
@@ -230,6 +268,22 @@ async test "worktree and terminal commands round-trip against real git and fake 
   assert_eq(c6, 0)
   assert_eq(@json.parse(o6), { "delivery": "submitted" })
 
+  let (c6b, o6b, _) = run(
+    ["terminal", "send", "--handle", "block:1", "--text", "hi"],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq(c6b, 0)
+  assert_eq(@json.parse(o6b), { "ok": true })
+
+  let (c6c, o6c, _) = run(
+    ["terminal", "press", "--handle", "block:1", "--key", "q"],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq(c6c, 0)
+  assert_eq(@json.parse(o6c), { "ok": true })
+
   let (c7, o7, _) = run(
     ["terminal", "screen", "--handle", "block:1"],
     exe~,
@@ -270,6 +324,15 @@ async test "worktree and terminal commands round-trip against real git and fake 
   )
   assert_eq(c11, 0)
   assert_eq(@json.parse(o11), { "ok": true })
+
+  let (c11b, o11b, _) = run(
+    ["worktree", "clear", "--path", wt_path],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq(c11b, 0)
+  assert_eq(@json.parse(o11b), { "ok": true })
+  assert_eq(@fs.read_text("\{dir}/closed.log"), "block:1\nblock:1\n")
 
   let (c12, o12, _) = run(
     ["worktree", "remove", "--path", wt_path],
