@@ -89,10 +89,10 @@ impl @help.Command for Command with fn help(self) {
         args=[
           @help.Arg::positional("verb", help="The terminal operation to run.", values=[
             (
-              "open", "Opens a Rex window in session `--group` (default `factorium`) running `--command`.",
+              "open", "Opens a non-focused Rex split (labelled `--title`) in session `factorium`, window for `--group` (default `watch`), running `--command`.",
             ),
             (
-              "run", "Runs `--command` in a non-focused Rex window, waits for exit or `--timeout`, captures output, and closes the window when it finishes or is ended (SIGTERM, SIGINT, SIGHUP).",
+              "run", "Runs `--command` in a non-focused Rex split in session `factorium`, window for `--group` (default `watch`), waits for exit or `--timeout`, captures output, and closes the block when it finishes or is ended (SIGTERM, SIGINT, SIGHUP).",
             ),
             (
               "ready", "Waits for `--handle` to be running and settled (or report OSC 7501 `idle`).",
@@ -106,7 +106,7 @@ impl @help.Command for Command with fn help(self) {
             ),
             ("screen", "Reads the rendered screen of `--handle`."),
             (
-              "list", "Lists live worker terminals across `factorium` and `factorium:*` Rex sessions (excluding transient `run` blocks).",
+              "list", "Lists live terminals opened by `factorium-rex` with `terminal open` in session `factorium`, dropping stale records.",
             ),
             ("close", "Closes `--handle`."),
           ]),
@@ -117,7 +117,7 @@ impl @help.Command for Command with fn help(self) {
           ),
           @help.Arg::option(
             "title",
-            help="Window title (for `open` or `run`).",
+            help="Block label (for `open` or `run`).",
             value_name="TITLE",
           ),
           @help.Arg::option(
@@ -127,7 +127,7 @@ impl @help.Command for Command with fn help(self) {
           ),
           @help.Arg::option(
             "group",
-            help="Rex session label (default `factorium`).",
+            help="Window group in session `factorium`: `factorium:<name>` uses window `<name>`, `factorium` or omitted uses `watch`.",
             value_name="GROUP",
           ),
           @help.Arg::option(
