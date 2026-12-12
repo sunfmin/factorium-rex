@@ -154,7 +154,7 @@ pub(all) enum Answer {
   ScreenRunning(lines~ : FixedArray[String])
   /// `terminal screen`'s answer once exited or unknown.
   ScreenExited
-  /// `terminal list`'s answer: every live terminal in factorium sessions.
+  /// `terminal list`'s answer: every live terminal opened by `factorium-rex`.
   Terminals(terminals~ : FixedArray[TerminalEntry])
   /// A refusal, naming every fault at once.
   Refused(error~ : String, faults~ : FixedArray[Fault])
@@ -359,45 +359,154 @@ pub fn program_status_state(json : Json) -> String? {
 }
 
 ///|
-/// Whether a Rex session label belongs to factorium (`"factorium"` or
-/// `"factorium:<checkout>"`).
-pub fn is_factorium_session(label : String) -> Bool {
-  label == "factorium" || label.has_prefix("factorium:")
-}
+/// The single Rex session label `factorium-rex` uses on a host.
+pub let factorium_session : String = "factorium"
 
 ///|
-/// Whether a Rex session label is a per-checkout session
-/// (`"factorium:<checkout>"`), never the watch `"factorium"` session.
-pub fn is_checkout_session(label : String) -> Bool {
-  label.has_prefix("factorium:") && label.length() > "factorium:".length()
-}
-
-///|
-/// Whether a Rex `session inspect --json` reply contains any blocks.
-/// Returns `true` on malformed input so callers never delete an unreadable session.
-pub fn session_has_blocks(json : Json) -> Bool {
-  guard json is Object(m) else { return true }
-  match m.get("windows") {
-    None | Some(Null) => false
-    Some(Array(windows)) =>
-      windows
-      .iter()
-      .any(w => {
-        guard w is Object(wm) else { return false }
-        if wm.get("focused_block_id") is Some(String(id)) && id != "" {
-          return true
-        }
-        guard wm.get("layers") is Some(Array(layers)) else { return false }
-        layers
-        .iter()
-        .any(l => {
-          l is Object(lm) &&
-          lm.get("blocks") is Some(Array(blocks)) &&
-          !blocks.is_empty()
-        })
-      })
-    Some(_) => true
+/// Maps `--group` to the window label inside the single `factorium` session.
+/// `"factorium:<checkout>"` -> `"<checkout>"`; `"factorium"`, `""`, or `None`
+/// -> `"watch"`.
+pub fn window_label_for_group(group : String?) -> String {
+  match group {
+    None | Some("") | Some("factorium") | Some("factorium:") => "watch"
+    Some(g) =>
+      if g.has_prefix("factorium:") {
+        g["factorium:".length():].to_owned()
+      } else {
+        g
+      }
   }
+}
+
+///|
+/// Where to place the next split in an existing Rex window: the anchor block
+/// ID (largest by area) and direction (`"right"` or `"below"`).
+#derive(Eq, Debug)
+pub(all) struct SplitPlan {
+  anchor : String
+  direction : String
+}
+
+///|
+fn walk_layout(node : Json, on_leaf : (String, Double) -> Unit) -> Int32 {
+  guard node is Object(nm) else { return 0 }
+  if nm.get("block_id") is Some(String(bid)) && bid != "" {
+    let area = match nm.get("rect") {
+      Some(Array([_, _, Number(w, ..), Number(h, ..)])) => w * h
+      _ => 0.0
+    }
+    on_leaf(bid, area)
+    return 0
+  }
+  guard nm.get("split") is Some(Object(sm)) else { return 0 }
+  let mut balance : Int32 = match sm.get("direction") {
+    Some(String("horizontal")) => 1
+    Some(String("vertical")) => -1
+    _ => 0
+  }
+  if sm.get("before") is Some(before) {
+    balance = balance + walk_layout(before, on_leaf)
+  }
+  if sm.get("after") is Some(after) {
+    balance = balance + walk_layout(after, on_leaf)
+  }
+  balance
+}
+
+///|
+/// Plans the next split for `window_label` from a Rex `session inspect --json`
+/// reply, or `None` when the window does not exist (or has no blocks).
+pub fn plan_window_split(
+  session_json : Json,
+  window_label : String,
+) -> SplitPlan? {
+  guard session_json is Object(root) &&
+    root.get("windows") is Some(Array(windows)) else {
+    return None
+  }
+  for w in windows {
+    guard w is Object(wm) &&
+      wm.get("label") is Some(String(lbl)) &&
+      lbl == window_label else {
+      continue
+    }
+    let mut best : (String, Double)? = None
+    let mut balance : Int32 = 0
+    if wm.get("layers") is Some(Array(layers)) {
+      let mut chosen : Json? = None
+      for l in layers {
+        if l is Object(lm) && lm.get("layout") is Some(layout) {
+          chosen = Some(layout)
+          if lm.get("kind") is Some(String("tiled")) {
+            break
+          }
+        }
+      }
+      if chosen is Some(layout) {
+        balance = walk_layout(layout, (bid, area) => {
+          match best {
+            Some((_, best_area)) if area <= best_area + 1.0e-9 => ()
+            _ => best = Some((bid, area))
+          }
+        })
+      }
+    }
+    return match best {
+      Some((anchor, _)) =>
+        Some({
+          anchor,
+          direction: if balance <= 0 {
+            "right"
+          } else {
+            "below"
+          },
+        })
+      None =>
+        match wm.get("focused_block_id") {
+          Some(String(bid)) if bid != "" =>
+            Some({ anchor: bid, direction: "right", })
+          _ => None
+        }
+    }
+  }
+  None
+}
+
+///|
+/// Collects every live block ID reported in a Rex `session inspect --json` reply.
+pub fn session_block_ids(session_json : Json) -> Map[String, Bool] {
+  let seen : Map[String, Bool] = Map([])
+  fn add(id : String) -> Unit {
+    if id != "" {
+      seen.set(id, true)
+    }
+  }
+
+  guard session_json is Object(root) &&
+    root.get("windows") is Some(Array(windows)) else {
+    return seen
+  }
+  for w in windows {
+    guard w is Object(wm) else { continue }
+    if wm.get("focused_block_id") is Some(String(bid)) {
+      add(bid)
+    }
+    guard wm.get("layers") is Some(Array(layers)) else { continue }
+    for l in layers {
+      guard l is Object(lm) else { continue }
+      if lm.get("blocks") is Some(Array(blocks)) {
+        for b in blocks {
+          if b is Object(bm) && bm.get("block_id") is Some(String(bid)) {
+            add(bid)
+          }
+        }
+      }
+      if lm.get("layout") is Some(layout) {
+        let _ = walk_layout(layout, (bid, _) => add(bid))
+      }
+    }
+  }
+  seen
 }
 
 ///|

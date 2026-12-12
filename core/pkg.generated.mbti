@@ -18,11 +18,9 @@ pub let default_ready_timeout : Int32
 
 pub let default_screen_lines : Int32
 
+pub let factorium_session : String
+
 pub fn format_run_marker(String, Int32) -> String
-
-pub fn is_checkout_session(String) -> Bool
-
-pub fn is_factorium_session(String) -> Bool
 
 pub fn is_not_found_error(String) -> Bool
 
@@ -34,6 +32,8 @@ pub fn parse_positive(String, Int32) -> Int32?
 
 pub fn parse_run_marker(String) -> RunMarker?
 
+pub fn plan_window_split(@json.Json, String) -> SplitPlan?
+
 pub fn prepare_send_chunks(String, bracketed~ : Bool, max_chunk_bytes? : Int32) -> Array[String]
 
 pub fn process_state(@json.Json) -> ProcessState
@@ -44,9 +44,11 @@ pub fn run_shell_wrapper() -> String
 
 pub fn sanitize_slug(String) -> String
 
-pub fn session_has_blocks(@json.Json) -> Bool
+pub fn session_block_ids(@json.Json) -> Map[String, Bool]
 
 pub fn tail_lines(String, Int32) -> FixedArray[String]
+
+pub fn window_label_for_group(String?) -> String
 
 // Errors
 
@@ -136,6 +138,12 @@ pub(all) enum Request {
 pub(all) struct RunMarker {
   handle : String
   pid : Int32?
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SplitPlan {
+  anchor : String
+  direction : String
 }
 
 #derive(Eq, @debug.Debug)

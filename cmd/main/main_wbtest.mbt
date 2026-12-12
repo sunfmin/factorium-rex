@@ -101,14 +101,14 @@ async fn fake_env(tag : String) -> (String, String, String, String) {
     $|    echo '{"rex_version":"1.0.1"}'
     $|    ;;
     $|  "ls --json")
-    $|    echo '{"sessions":[{"session_id":"session:1","label":"factorium:web"}]}'
+    $|    echo '{"sessions":[{"session_id":"session:1","label":"factorium"}]}'
     $|    ;;
     $|  "api call")
     $|    echo '{"session_id":"session:2"}'
     $|    ;;
     $|  "window new")
-    $|    if [ "$3" != "-s" ] || [ "$4" != "session:1" ]; then
-    $|      echo "unexpected session for window new: $*" >&2
+    $|    if [ "$3" != "-s" ] || [ "$4" != "session:1" ] || [ "$5" != "web" ]; then
+    $|      echo "unexpected args for window new: $*" >&2
     $|      exit 1
     $|    fi
     $|    for arg in "$@"; do
@@ -119,12 +119,15 @@ async fn fake_env(tag : String) -> (String, String, String, String) {
     $|    done
     $|    echo '{"window_id":"window:1","block_id":"block:1"}'
     $|    ;;
+    $|  "block rename")
+    $|    exit 0
+    $|    ;;
     $|  "session inspect")
     $|    if [ "$#" -ne 4 ] || [ "${3#-}" != "$3" ] || [ -z "$3" ] || [ "$4" != "--json" ]; then
     $|      echo "invalid session inspect args: $*" >&2
     $|      exit 1
     $|    fi
-    $|    echo '{"session_id":"session:1","label":"factorium:web","windows":[{"window_id":"window:1","label":"web#1","focused_block_id":"block:1"}]}'
+    $|    echo '{"session_id":"session:1","label":"factorium","windows":[{"window_id":"window:other","label":"other","focused_block_id":"block:1","layers":[{"kind":"tiled","layout":{"rect":[0,0,1,1],"block_id":"block:1"},"blocks":[{"block_id":"block:1"}]}]}]}'
     $|    ;;
     $|  "block call")
     $|    if [ "$#" -ne 8 ] || [ "$3" != "-s" ] || [ -z "$4" ] || [ "$5" != "-b" ] || [ "$6" != "$4" ]; then
@@ -352,14 +355,6 @@ async test "worktree and terminal commands round-trip against real git and fake 
     "terminals": [{ "handle": "block:1", "title": "web#1" }],
   })
 
-  let (c11, o11, _) = run(
-    ["terminal", "close", "--handle", "block:1"],
-    exe~,
-    extra_env=env,
-  )
-  assert_eq(c11, 0)
-  assert_eq(@json.parse(o11), { "ok": true })
-
   let (c11b, o11b, _) = run(
     ["worktree", "clear", "--path", wt_path],
     exe~,
@@ -367,6 +362,14 @@ async test "worktree and terminal commands round-trip against real git and fake 
   )
   assert_eq(c11b, 0)
   assert_eq(@json.parse(o11b), { "ok": true })
+
+  let (c11, o11, _) = run(
+    ["terminal", "close", "--handle", "block:1"],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq(c11, 0)
+  assert_eq(@json.parse(o11), { "ok": true })
   assert_eq(@fs.read_text("\{dir}/closed.log"), "block:1\nblock:1\n")
 
   let (c12, o12, _) = run(
@@ -396,19 +399,18 @@ async fn fake_run_env(tag : String) -> (String, String, String) {
     $|if [ "$1" = "-S" ]; then shift 2; fi
     $|case "$1 $2" in
     $|  "ls --json")
-    $|    echo '{"sessions":[{"session_id":"session:1","label":"factorium:web"}]}'
+    $|    echo '{"sessions":[{"session_id":"session:1","label":"factorium"}]}'
     $|    ;;
     $|  "api call")
     $|    echo '{"session_id":"session:2"}'
     $|    ;;
     $|  "window new")
     $|    # Verify required flags for terminal run:
-    $|    # window new -s <sid> <title> -c <dir> --focus=false --keep-open --json -- /bin/sh -c <wrapper> _ <cmd>
-    $|    if [ "$3" != "-s" ] || [ "$4" != "session:1" ]; then
-    $|      echo "unexpected session for window new: $*" >&2
+    $|    # window new -s <sid> <window_label> -c <dir> --focus=false --keep-open --json -- /bin/sh -c <wrapper> _ <cmd>
+    $|    if [ "$3" != "-s" ] || [ "$4" != "session:1" ] || [ "$5" != "web" ]; then
+    $|      echo "unexpected args for window new: $*" >&2
     $|      exit 1
     $|    fi
-    $|    title="$5"
     $|    has_focus_false=0
     $|    has_keep_open=0
     $|    has_osc=0
@@ -423,11 +425,16 @@ async fn fake_run_env(tag : String) -> (String, String, String) {
     $|      echo "missing required terminal run flags: $*" >&2
     $|      exit 1
     $|    fi
+    $|    # Extract the command label from the last arg (unused) and return handle from title via block rename, or derive from next-title file.
+    $|    title=$(cat "\{dir}/next-title" 2>/dev/null || echo run)
     $|    echo "$title" >> "\{open_log}"
     $|    printf '{"window_id":"window:%s","block_id":"block:%s"}\{"\\n"}' "$title" "$title"
     $|    ;;
+    $|  "block rename")
+    $|    exit 0
+    $|    ;;
     $|  "session inspect")
-    $|    echo '{"session_id":"session:1","label":"factorium:web","windows":[{"window_id":"window:worker","label":"web#1","focused_block_id":"block:worker"},{"window_id":"window:run-live","label":"run-live","focused_block_id":"block:run-live"}]}'
+    $|    echo '{"session_id":"session:1","label":"factorium","windows":[{"window_id":"window:other","label":"other","focused_block_id":"block:worker","layers":[{"kind":"tiled","blocks":[{"block_id":"block:worker"},{"block_id":"block:run-live"}]}]}]}'
     $|    ;;
     $|  "block call")
     $|    handle="$4"
@@ -544,6 +551,7 @@ async test "terminal run handles exit codes, tab close, timeout, and terminal li
     ),
   ]
   for c in cases {
+    @fs.write_text("\{dir}/next-title", c.0, create_mode=CreateOrTruncate)
     let args : Array[String] = [
       "terminal",
       "run",
@@ -567,6 +575,13 @@ async test "terminal run handles exit codes, tab close, timeout, and terminal li
 
   // 6. Active transient run block is excluded from `terminal list` while running,
   // and its tracking file is removed once it finishes.
+  @fs.mkdir("\{wt_root}/.terminals", recursive=true, allow_existing=true)
+  @fs.write_text(
+    "\{wt_root}/.terminals/block-worker.json",
+    "{\"handle\":\"block:worker\",\"title\":\"web#1\"}",
+    create_mode=CreateOrTruncate,
+  )
+  @fs.write_text("\{dir}/next-title", "run-live", create_mode=CreateOrTruncate)
   @async.with_task_group(group => {
     let run_task = group.spawn(async fn() {
       run(
@@ -749,6 +764,7 @@ async test "terminal run closes block and removes marker on SIGTERM, SIGINT, SIG
   let polled_flag = "\{dir}/polled.flag"
   let close_log = "\{dir}/closed.log"
 
+  @fs.write_text("\{dir}/next-title", "run-live", create_mode=CreateOrTruncate)
   for sig in ["TERM", "INT", "HUP"] {
     @fs.remove(polled_flag, allow_missing=true)
     @fs.remove(close_log, allow_missing=true)
@@ -806,217 +822,400 @@ async test "terminal run closes block and removes marker on SIGTERM, SIGINT, SIG
 }
 
 ///|
-async test "stale run markers are swept and empty checkout sessions are deleted" {
-  let exe = binary()
-  let dir = "/tmp/factorium-rex-cleanup-test-\{@async.now()}"
+/// Writes a stateful Python fake `rex` script that tracks sessions, windows,
+/// tiled split layout rects, block labels, split history, and closed blocks.
+async fn stateful_rex_env(tag : String) -> (String, String, String, String) {
+  let dir = "/tmp/factorium-rex-layout-test-\{tag}-\{@async.now()}"
   let wt_root = "\{dir}/worktrees"
-  let runs = "\{wt_root}/.runs"
-  let state_dir = "\{dir}/state"
-  for
-    d in [
-      runs,
-      "\{state_dir}/watch",
-      "\{state_dir}/x",
-      "\{state_dir}/empty",
-      "\{state_dir}/stale",
-    ] {
-    @fs.mkdir(d, recursive=true, allow_existing=true)
-  }
-  let close_log = "\{dir}/closed.log"
-  let kill_log = "\{dir}/killed.log"
-  let script = "\{dir}/fake-rex-cleanup.sh"
-
-  // State files `state_dir/<session>/<block>` represent live blocks; `block close` removes them.
-  for
-    pair in [
-      ("watch", "watch-1"),
-      ("x", "x-1"),
-      ("stale", "dead-1"),
-      ("stale", "legacy-1"),
-      ("stale", "alive-1"),
-    ] {
-    @fs.write_text(
-      "\{state_dir}/\{pair.0}/\{pair.1}",
-      pair.1,
-      create_mode=CreateOrTruncate,
-    )
-  }
-
-  let body =
-    $|#!/bin/sh
-    $|if [ "$1" = "-S" ]; then shift 2; fi
-    $|case "$1 $2" in
-    $|  "ls --json")
-    $|    echo '{"sessions":[{"session_id":"session:watch","label":"factorium"},{"session_id":"session:x","label":"factorium:x"},{"session_id":"session:empty","label":"factorium:empty"},{"session_id":"session:stale","label":"factorium:stale"}]}'
-    $|    ;;
-    $|  "session inspect")
-    $|    key="${3#session:}"
-    $|    label="factorium:$key"
-    $|    [ "$key" = "watch" ] && label="factorium"
-    $|    wins=""
-    $|    for f in "\{state_dir}/$key"/*; do
-    $|      [ -f "$f" ] || continue
-    $|      b=$(basename "$f")
-    $|      wins="${wins}"'{"window_id":"w:'"$b"'","label":"'"$b"'","focused_block_id":"block:'"$b"'"},'
-    $|    done
-    $|    wins="${wins%,}"
-    $|    if [ -n "$wins" ]; then
-    $|      printf '{"session_id":"%s","label":"%s","windows":[%s]}\{"\\n"}' "$3" "$label" "$wins"
-    $|    else
-    $|      printf '{"session_id":"%s","label":"%s"}\{"\\n"}' "$3" "$label"
-    $|    fi
-    $|    ;;
-    $|  "window new")
-    $|    echo '{"window_id":"w:run","block_id":"block:run-once"}'
-    $|    ;;
-    $|  "block call")
-    $|    case "$7" in
-    $|      process) echo '{"last_exit":{"exit_code":0}}' ;;
-    $|      format) echo '{"content":"done"}' ;;
-    $|    esac
-    $|    ;;
-    $|  "block close")
-    $|    echo "$4" >> "\{close_log}"
-    $|    rm -f "\{state_dir}"/*/"${4#block:}"
-    $|    exit 0
-    $|    ;;
-    $|  "session kill")
-    $|    echo "$3" >> "\{kill_log}"
-    $|    exit 0
-    $|    ;;
-    $|  *)
-    $|    echo "unexpected: $*" >&2
-    $|    exit 1
-    $|    ;;
-    $|esac
+  let state_path = "\{dir}/state.json"
+  let script = "\{dir}/fake-rex.py"
+  @fs.mkdir(dir, recursive=true, allow_existing=true)
+  let init_state = "{\"next_sid\":1,\"next_wid\":1,\"next_bid\":1,\"sessions\":[],\"splits\":[],\"closed\":[]}"
+  @fs.write_text(state_path, init_state, create_mode=CreateOrTruncate)
+  let py =
+    $|#!/usr/bin/env python3
+    $|import json, sys
     $|
-  @fs.write_text(script, body, create_mode=CreateOrTruncate, permission=0o755)
+    $|STATE = "\{state_path}"
+    $|with open(STATE) as f:
+    $|    st = json.load(f)
+    $|
+    $|def save():
+    $|    with open(STATE, "w") as f:
+    $|        json.dump(st, f)
+    $|
+    $|args = sys.argv[1:]
+    $|if len(args) >= 2 and args[0] == "-S":
+    $|    args = args[2:]
+    $|
+    $|def find_session(sid):
+    $|    for s in st["sessions"]:
+    $|        if s["session_id"] == sid or s["label"] == sid:
+    $|            return s
+    $|    return None
+    $|
+    $|def split_node(node, anchor, direction, new_bid):
+    $|    if node.get("block_id") == anchor:
+    $|        x, y, w, h = node["rect"]
+    $|        if direction == "right":
+    $|            r1, r2, d = [x, y, w / 2.0, h], [x + w / 2.0, y, w / 2.0, h], "horizontal"
+    $|        else:
+    $|            r1, r2, d = [x, y, w, h / 2.0], [x, y + h / 2.0, w, h / 2.0], "vertical"
+    $|        return True, {
+    $|            "rect": [x, y, w, h],
+    $|            "split": {
+    $|                "direction": d,
+    $|                "ratio": 0.5,
+    $|                "before": {"rect": r1, "block_id": anchor},
+    $|                "after": {"rect": r2, "block_id": new_bid},
+    $|            },
+    $|        }
+    $|    sp = node.get("split")
+    $|    if not sp:
+    $|        return False, node
+    $|    ok, before = split_node(sp["before"], anchor, direction, new_bid)
+    $|    if ok:
+    $|        sp["before"] = before
+    $|        return True, node
+    $|    ok, after = split_node(sp["after"], anchor, direction, new_bid)
+    $|    if ok:
+    $|        sp["after"] = after
+    $|        return True, node
+    $|    return False, node
+    $|
+    $|def remove_node(node, bid):
+    $|    if node.get("block_id") == bid:
+    $|        return None
+    $|    sp = node.get("split")
+    $|    if not sp:
+    $|        return node
+    $|    b = remove_node(sp["before"], bid)
+    $|    a = remove_node(sp["after"], bid)
+    $|    if b is None:
+    $|        return a
+    $|    if a is None:
+    $|        return b
+    $|    sp["before"], sp["after"] = b, a
+    $|    return node
+    $|
+    $|cmd = " ".join(args[:2])
+    $|if cmd == "ls --json":
+    $|    out = {"sessions": [{"session_id": s["session_id"], "label": s["label"]} for s in st["sessions"]]}
+    $|    print(json.dumps(out))
+    $|elif cmd == "api call" and len(args) >= 4 and args[2] == "session.create":
+    $|    payload = json.loads(args[3])
+    $|    sid = f"session:{st['next_sid']}"
+    $|    st["next_sid"] += 1
+    $|    st["sessions"].append({"session_id": sid, "label": payload["label"], "windows": []})
+    $|    save()
+    $|    print(json.dumps({"session_id": sid}))
+    $|elif cmd == "session inspect":
+    $|    s = find_session(args[2])
+    $|    if not s:
+    $|        print("Error: session not_found", file=sys.stderr)
+    $|        sys.exit(1)
+    $|    print(json.dumps(s))
+    $|elif cmd == "window new":
+    $|    if "--focus=false" not in args:
+    $|        print("missing --focus=false", file=sys.stderr)
+    $|        sys.exit(1)
+    $|    sid = args[args.index("-s") + 1]
+    $|    wlabel = args[args.index("-s") + 2]
+    $|    cwd = args[args.index("-c") + 1]
+    $|    s = find_session(sid)
+    $|    wid = f"window:{st['next_wid']}"
+    $|    st["next_wid"] += 1
+    $|    bid = f"block:{st['next_bid']}"
+    $|    st["next_bid"] += 1
+    $|    s["windows"].append({
+    $|        "window_id": wid,
+    $|        "label": wlabel,
+    $|        "focused_block_id": bid,
+    $|        "layers": [{
+    $|            "kind": "tiled",
+    $|            "layout": {"rect": [0.0, 0.0, 1.0, 1.0], "block_id": bid},
+    $|            "blocks": [{"block_id": bid, "label": "shell", "cwd": cwd}],
+    $|        }],
+    $|    })
+    $|    save()
+    $|    print(json.dumps({"window_id": wid, "block_id": bid}))
+    $|elif args and args[0] == "split":
+    $|    if "--focus=false" not in args:
+    $|        print("missing --focus=false", file=sys.stderr)
+    $|        sys.exit(1)
+    $|    sid = args[args.index("-s") + 1]
+    $|    anchor = args[args.index("-b") + 1]
+    $|    cwd = args[args.index("-c") + 1]
+    $|    direction = [a.split("=", 1)[1] for a in args if a.startswith("--split=")][0]
+    $|    label = [a.split("=", 1)[1] for a in args if a.startswith("--label=")][0]
+    $|    s = find_session(sid)
+    $|    bid = f"block:{st['next_bid']}"
+    $|    st["next_bid"] += 1
+    $|    placed = False
+    $|    for w in s["windows"]:
+    $|        layer = w["layers"][0]
+    $|        ok, layout = split_node(layer["layout"], anchor, direction, bid)
+    $|        if ok:
+    $|            layer["layout"] = layout
+    $|            layer["blocks"].append({"block_id": bid, "label": label, "cwd": cwd})
+    $|            st["splits"].append({"window": w["label"], "anchor": anchor, "direction": direction, "block": bid, "label": label})
+    $|            placed = True
+    $|            break
+    $|    if not placed:
+    $|        print(f"Error: block {anchor} not_found", file=sys.stderr)
+    $|        sys.exit(1)
+    $|    save()
+    $|    print(json.dumps({"block_id": bid}))
+    $|elif cmd == "block rename":
+    $|    sid = args[args.index("-s") + 1]
+    $|    sep = args.index("--")
+    $|    bid, label = args[sep + 1], args[sep + 2]
+    $|    s = find_session(sid)
+    $|    for w in s["windows"]:
+    $|        for b in w["layers"][0]["blocks"]:
+    $|            if b["block_id"] == bid:
+    $|                b["label"] = label
+    $|    save()
+    $|elif cmd == "block close":
+    $|    bid = args[4]
+    $|    st["closed"].append(bid)
+    $|    for s in st["sessions"]:
+    $|        kept = []
+    $|        for w in s["windows"]:
+    $|            layer = w["layers"][0]
+    $|            layer["blocks"] = [b for b in layer["blocks"] if b["block_id"] != bid]
+    $|            layer["layout"] = remove_node(layer["layout"], bid)
+    $|            if layer["blocks"]:
+    $|                if w["focused_block_id"] == bid:
+    $|                    w["focused_block_id"] = layer["blocks"][0]["block_id"]
+    $|                kept.append(w)
+    $|        s["windows"] = kept
+    $|    save()
+    $|elif cmd == "block call":
+    $|    bid, method = args[3], args[6]
+    $|    found = None
+    $|    for s in st["sessions"]:
+    $|        for w in s["windows"]:
+    $|            for b in w["layers"][0]["blocks"]:
+    $|                if b["block_id"] == bid:
+    $|                    found = b
+    $|    if not found:
+    $|        print("Error: block not_found", file=sys.stderr)
+    $|        sys.exit(1)
+    $|    if method == "process":
+    $|        print(json.dumps({"last_exit": None, "child": {"cwd": found["cwd"]}}))
+    $|    else:
+    $|        print(json.dumps({"content": ""}))
+    $|else:
+    $|    print(f"unexpected: {args}", file=sys.stderr)
+    $|    sys.exit(1)
+    $|
+  @fs.write_text(script, py, create_mode=CreateOrTruncate, permission=0o755)
+  (dir, script, wt_root, state_path)
+}
+
+///|
+async test "one factorium session, window per group, watch window, and alternating largest-block splits" {
+  let exe = binary()
+  let (dir, script, wt_root, state_path) = stateful_rex_env("layout")
   let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
+  async fn open_term(title : String, group : String?) -> String {
+    let args : Array[String] = [
+      "terminal", "open", "--dir", dir, "--title", title, "--command", "sh",
+    ]
+    if group is Some(g) {
+      args.push("--group")
+      args.push(g)
+    }
+    let (code, out, err) = run(args, exe~, extra_env=env)
+    assert_eq((code, err), (0, ""))
+    let ans : @core.Answer = @json.from_json(@json.parse(out))
+    guard ans is TerminalOpened(handle~) else {
+      fail("expected TerminalOpened, got \{out}")
+    }
+    handle
+  }
 
-  // Obtain a guaranteed-dead pid by running `/usr/bin/true` to completion.
-  let mut dead_pid = 0
-  @async.with_task_group(group => {
-    let p = @process.spawn(
-      group,
-      "/usr/bin/true",
-      [],
-      stdin=Empty,
-      stdout=Discard,
-      stderr=Discard,
-    )
-    dead_pid = p.pid
-    let _ = p.wait()
-  })
+  // 1. Two terminals in factorium:a and one in factorium:b -> single session `factorium`,
+  // window `a` with 2 blocks (second split from first), window `b` with 1 block.
+  let a1 = open_term("a#1", Some("factorium:a"))
+  let a2 = open_term("a#2", Some("factorium:a"))
+  let b1 = open_term("b#1", Some("factorium:b"))
+  assert_eq((a1, a2, b1), ("block:1", "block:2", "block:3"))
 
-  // Hold a live child process to represent an active `terminal run` owner.
-  @async.with_task_group(group => {
-    let alive = @process.spawn(
-      group,
-      "/bin/sleep",
-      ["30"],
-      stdin=Empty,
-      stdout=Discard,
-      stderr=Discard,
-      no_wait=true,
-    )
-    @fs.write_text(
-      "\{runs}/block-dead-1",
-      @core.format_run_marker("block:dead-1", dead_pid),
-      create_mode=CreateOrTruncate,
-    )
-    @fs.write_text(
-      "\{runs}/block-legacy-1",
-      "block:legacy-1",
-      create_mode=CreateOrTruncate,
-    )
-    @fs.write_text(
-      "\{runs}/block-alive-1",
-      @core.format_run_marker("block:alive-1", alive.pid),
-      create_mode=CreateOrTruncate,
-    )
+  // 2. `--group factorium` and no group both go to window `watch`.
+  let w1 = open_term("watch", Some("factorium"))
+  let w2 = open_term("owner", None)
+  assert_eq((w1, w2), ("block:4", "block:5"))
 
-    // 1. `terminal list` sweeps dead-pid and no-pid markers, keeps live-pid marker,
-    // and deletes already-empty `factorium:empty` session.
-    let (cl, ol, el) = run(["terminal", "list"], exe~, extra_env=env)
-    assert_eq((cl, el), (0, ""))
-    assert_eq(@json.parse(ol), {
-      "terminals": [
-        { "handle": "block:watch-1", "title": "watch-1" },
-        { "handle": "block:x-1", "title": "x-1" },
-      ],
-    })
-    assert_false(@fs.exists("\{runs}/block-dead-1"))
-    assert_false(@fs.exists("\{runs}/block-legacy-1"))
-    assert_true(@fs.exists("\{runs}/block-alive-1"))
-    let closed_after_list = @fs.read_text(close_log)
-    assert_true(closed_after_list.contains("block:dead-1"))
-    assert_true(closed_after_list.contains("block:legacy-1"))
-    assert_false(closed_after_list.contains("block:alive-1"))
-    assert_eq(@fs.read_text(kill_log), "session:empty\n")
+  // 3. Five terminals in one group -> each split anchored on the largest block,
+  // alternating right and below.
+  let g1 = open_term("g#1", Some("factorium:grid"))
+  let g2 = open_term("g#2", Some("factorium:grid"))
+  let g3 = open_term("g#3", Some("factorium:grid"))
+  let g4 = open_term("g#4", Some("factorium:grid"))
+  let g5 = open_term("g#5", Some("factorium:grid"))
+  assert_eq([g1, g2, g3, g4, g5], [
+    "block:6", "block:7", "block:8", "block:9", "block:10",
+  ])
 
-    // 2. Closing the last block of `factorium:x` deletes `session:x`.
-    @fs.remove(kill_log, allow_missing=true)
-    let (cx, ox, ex) = run(
-      ["terminal", "close", "--handle", "block:x-1"],
-      exe~,
-      extra_env=env,
-    )
-    assert_eq((cx, ex), (0, ""))
-    assert_eq(@json.parse(ox), { "ok": true })
-    let killed_after_x = @fs.read_text(kill_log)
-    assert_true(killed_after_x.contains("session:x"))
-    assert_false(killed_after_x.contains("session:watch"))
+  let state = @json.parse(@fs.read_text(state_path))
+  guard state is Object(sm) &&
+    sm.get("sessions") is Some(Array(sessions)) &&
+    sm.get("splits") is Some(Array(splits)) else {
+    fail("bad state: \{state.stringify()}")
+  }
+  // Only one session, labelled `factorium`.
+  assert_eq(sessions.length(), 1)
+  guard sessions[0] is Object(s0) &&
+    s0.get("label") is Some(String("factorium")) &&
+    s0.get("windows") is Some(Array(windows)) else {
+    fail("expected single factorium session")
+  }
+  assert_eq(windows.length(), 4)
+  fn win_summary(w : Json) -> (String, Array[(String, String)]) {
+    guard w is Object(wm) &&
+      wm.get("label") is Some(String(lbl)) &&
+      wm.get("layers") is Some(Array([Object(layer), ..])) &&
+      layer.get("blocks") is Some(Array(blocks)) else {
+      return ("", [])
+    }
+    let out : Array[(String, String)] = []
+    for b in blocks {
+      if b is Object(bm) &&
+        bm.get("block_id") is Some(String(id)) &&
+        bm.get("label") is Some(String(bl)) {
+        out.push((id, bl))
+      }
+    }
+    (lbl, out)
+  }
 
-    // 3. Closing the last block of `factorium` (watch) deletes no session for it.
-    @fs.remove(kill_log, allow_missing=true)
-    let (cw, ow, ew) = run(
-      ["terminal", "close", "--handle", "block:watch-1"],
-      exe~,
-      extra_env=env,
-    )
-    assert_eq((cw, ew), (0, ""))
-    assert_eq(@json.parse(ow), { "ok": true })
-    let killed_after_w = @fs.read_text(kill_log) catch { _ => "" }
-    assert_false(killed_after_w.contains("session:watch"))
-
-    alive.cancel()
-  })
-
-  // 4. Once `alive` is gone, `terminal run` sweeps its now-stale marker, deletes
-  // the emptied `session:stale`, and deletes `session:x` when the run finishes.
-  @fs.remove(close_log, allow_missing=true)
-  @fs.remove(kill_log, allow_missing=true)
-  let (cr, or_, er) = run(
-    [
-      "terminal", "run", "--dir", dir, "--title", "once", "--command", "true", "--group",
-      "factorium:x",
-    ],
-    exe~,
-    extra_env=env,
+  assert_eq(
+    win_summary(windows[0]),
+    ("a", [("block:1", "a#1"), ("block:2", "a#2")]),
   )
-  assert_eq((cr, er), (0, ""))
-  assert_eq(@json.parse(or_), {
-    "exit_code": 0,
-    "timed_out": false,
-    "output": "done",
-  })
-  assert_false(@fs.exists("\{runs}/block-alive-1"))
-  let closed_after_run = @fs.read_text(close_log)
-  assert_true(closed_after_run.contains("block:alive-1"))
-  assert_true(closed_after_run.contains("block:run-once"))
-  let killed_after_run = @fs.read_text(kill_log)
-  assert_true(killed_after_run.contains("session:stale"))
-  assert_true(killed_after_run.contains("session:x"))
-  assert_false(killed_after_run.contains("session:watch"))
+  assert_eq(win_summary(windows[1]), ("b", [("block:3", "b#1")]))
+  assert_eq(
+    win_summary(windows[2]),
+    ("watch", [("block:4", "watch"), ("block:5", "owner")]),
+  )
+  assert_eq(
+    win_summary(windows[3]),
+    (
+      "grid",
+      [
+        ("block:6", "g#1"),
+        ("block:7", "g#2"),
+        ("block:8", "g#3"),
+        ("block:9", "g#4"),
+        ("block:10", "g#5"),
+      ],
+    ),
+  )
+
+  // Verify the four splits in `grid`: largest block each time, alternating right/below.
+  let grid_splits : Array[(String, String)] = []
+  for sp in splits {
+    if sp is Object(spm) &&
+      spm.get("window") is Some(String("grid")) &&
+      spm.get("anchor") is Some(String(anchor)) &&
+      spm.get("direction") is Some(String(direction)) {
+      grid_splits.push((anchor, direction))
+    }
+  }
+  assert_eq(grid_splits, [
+    ("block:6", "right"),
+    ("block:6", "below"),
+    ("block:7", "right"),
+    ("block:6", "below"),
+  ])
 
   @fs.remove(dir, recursive=true, allow_missing=true)
 }
 
 ///|
-async test "terminal run --help documents closing the window when ended" {
-  let (code, out, err) = run(["terminal", "run", "--help"])
+async test "terminal list ignores user blocks, drops dead records, and sweeps stale runs without killing sessions" {
+  let exe = binary()
+  let (dir, script, wt_root, state_path) = stateful_rex_env("own")
+  let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
+  let wt_a = "\{dir}/wt-a"
+  @fs.mkdir(wt_a, recursive=true, allow_existing=true)
+
+  // Open one factorium-owned terminal.
+  let (co, oo, eo) = run(
+    [
+      "terminal", "open", "--dir", wt_a, "--title", "worker#1", "--command", "sh",
+      "--group", "factorium:a",
+    ],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((co, eo), (0, ""))
+  assert_eq(@json.parse(oo), { "handle": "block:1" })
+
+  // Inject a user-opened block directly into session `factorium` (with cwd inside wt_a),
+  // plus a stale `.terminals/` record whose block Rex does not have,
+  // plus a dead-pid `.runs/` marker.
+  let state_raw = @fs.read_text(state_path)
+  let injected = state_raw.replace(
+    old="\"blocks\": [{\"block_id\": \"block:1\", \"label\": \"worker#1\", \"cwd\": \"\{wt_a}\"}]",
+    new="\"blocks\": [{\"block_id\": \"block:1\", \"label\": \"worker#1\", \"cwd\": \"\{wt_a}\"}, {\"block_id\": \"block:user\", \"label\": \"user-shell\", \"cwd\": \"\{wt_a}\"}]",
+  )
+  assert_true(injected != state_raw)
+  @fs.write_text(state_path, injected, create_mode=CreateOrTruncate)
+  let dead_record = "\{wt_root}/.terminals/block-gone.json"
+  @fs.write_text(
+    dead_record,
+    "{\"handle\":\"block:gone\",\"title\":\"gone\"}",
+    create_mode=CreateOrTruncate,
+  )
+  @fs.mkdir("\{wt_root}/.runs", recursive=true, allow_existing=true)
+  let stale_run = "\{wt_root}/.runs/block-stale-run"
+  @fs.write_text(stale_run, "block:stale-run", create_mode=CreateOrTruncate)
+
+  // `terminal list` returns only block:1, drops dead_record, sweeps stale_run,
+  // and ignores block:user.
+  let (cl, ol, el) = run(["terminal", "list"], exe~, extra_env=env)
+  assert_eq((cl, el), (0, ""))
+  assert_eq(@json.parse(ol), {
+    "terminals": [{ "handle": "block:1", "title": "worker#1" }],
+  })
+  assert_false(@fs.exists(dead_record))
+  assert_false(@fs.exists(stale_run))
+
+  // `worktree clear` closes only block:1 and never touches block:user or deletes the session.
+  let (cc, oc, ec) = run(
+    ["worktree", "clear", "--path", wt_a],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((cc, ec), (0, ""))
+  assert_eq(@json.parse(oc), { "ok": true })
+  let after = @json.parse(@fs.read_text(state_path))
+  guard after is Object(am) &&
+    am.get("closed") is Some(Array(closed)) &&
+    am.get("sessions") is Some(Array(sessions)) else {
+    fail("bad state: \{after.stringify()}")
+  }
+  assert_eq(closed, [Json::string("block:stale-run"), Json::string("block:1")])
+  assert_eq(sessions.length(), 1)
+  let remaining_ids = @core.session_block_ids(sessions[0])
+  assert_eq(remaining_ids.length(), 1)
+  assert_true(remaining_ids.contains("block:user"))
+  assert_false(@fs.exists("\{wt_root}/.terminals/block-1.json"))
+
+  @fs.remove(dir, recursive=true, allow_missing=true)
+}
+
+///|
+async test "terminal --help documents one session, window per group, and split per terminal" {
+  let (code, out, err) = run(["terminal", "--help"])
   assert_eq((code, err), (0, ""))
-  assert_true(out.contains("closes the window when it finishes or is ended"))
+  assert_true(out.contains("session `factorium`"))
+  assert_true(out.contains("window for `--group` (default `watch`)"))
+  assert_true(out.contains("closes the block when it finishes or is ended"))
+  assert_true(out.contains("`factorium:<name>` uses window `<name>`"))
 }
 
 ///|
