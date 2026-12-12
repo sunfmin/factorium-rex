@@ -92,7 +92,7 @@ impl @help.Command for Command with fn help(self) {
               "open", "Opens a Rex window in session `--group` (default `factorium`) running `--command`.",
             ),
             (
-              "run", "Runs `--command` in a non-focused Rex window, waits for exit or `--timeout`, captures output, and closes it.",
+              "run", "Runs `--command` in a non-focused Rex window, waits for exit or `--timeout`, captures output, and closes the window when it finishes or is ended (SIGTERM, SIGINT, SIGHUP).",
             ),
             (
               "ready", "Waits for `--handle` to be running and settled (or report OSC 7501 `idle`).",

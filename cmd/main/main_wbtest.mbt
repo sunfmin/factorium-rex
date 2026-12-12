@@ -602,10 +602,11 @@ async test "terminal run handles exit codes, tab close, timeout, and terminal li
     })
   })
 
-  // All closed blocks match the expected order (run-closed was already gone, so not closed).
+  // All closed blocks match the expected order (run-closed was already gone, so not closed;
+  // block:orphan had no pid, so terminal list swept and closed it).
   assert_eq(
     @fs.read_text("\{dir}/closed.log"),
-    "block:run-ok\nblock:run-ctrlc\nblock:run-signal\nblock:run-timeout\nblock:run-live\n",
+    "block:run-ok\nblock:run-ctrlc\nblock:run-signal\nblock:run-timeout\nblock:orphan\nblock:run-live\n",
   )
 
   // All transient run markers were cleaned up.
@@ -738,6 +739,307 @@ async test "a command there is not is refused: usage, exit 2" {
     fail("not one fault: \{out}")
   }
   assert_eq(faults[0].code, Usage)
+}
+
+///|
+async test "terminal run closes block and removes marker on SIGTERM, SIGINT, SIGHUP" {
+  let exe = binary()
+  let (dir, script, wt_root) = fake_run_env("signals")
+  let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
+  let polled_flag = "\{dir}/polled.flag"
+  let close_log = "\{dir}/closed.log"
+
+  for sig in ["TERM", "INT", "HUP"] {
+    @fs.remove(polled_flag, allow_missing=true)
+    @fs.remove(close_log, allow_missing=true)
+    let mut stdout_text = ""
+    @async.with_task_group(group => {
+      let proc = @process.spawn(
+        group,
+        exe,
+        [
+          "terminal", "run", "--dir", dir, "--title", "run-live", "--command", "sleep 60",
+          "--group", "factorium:web", "--timeout", "30",
+        ],
+        extra_env=env,
+        stdin=Empty,
+        stdout=Collect,
+        stderr=Collect,
+        accepted_exit_code=_ => true,
+      )
+      let reader = group.spawn(async fn() {
+        defer proc.stdout.close()
+        proc.stdout.text.read_all()
+      })
+      let deadline = @async.now() + 5000L
+      while !@fs.exists(polled_flag) && @async.now() < deadline {
+        @async.sleep(25)
+      }
+      assert_true(@fs.exists(polled_flag))
+      let marker_path = "\{wt_root}/.runs/block-run-live"
+      assert_true(@fs.exists(marker_path))
+      let marker_raw = @fs.read_text(marker_path)
+      assert_eq(
+        @core.parse_run_marker(marker_raw),
+        Some({ handle: "block:run-live", pid: Some(proc.pid), }),
+      )
+      let _ = @process.run(
+        "/bin/kill",
+        ["-\{sig}", proc.pid.to_string()],
+        stdout=Collect,
+        stderr=Collect,
+      )
+      let _ = proc.wait()
+      stdout_text = reader.wait()
+      proc.stderr.close()
+    })
+    assert_eq(@json.parse(stdout_text), {
+      "exit_code": Json::null(),
+      "timed_out": false,
+      "output": "",
+    })
+    assert_eq(@fs.read_text(close_log), "block:run-live\n")
+    assert_false(@fs.exists("\{wt_root}/.runs/block-run-live"))
+  }
+
+  @fs.remove(dir, recursive=true, allow_missing=true)
+}
+
+///|
+async test "stale run markers are swept and empty checkout sessions are deleted" {
+  let exe = binary()
+  let dir = "/tmp/factorium-rex-cleanup-test-\{@async.now()}"
+  let wt_root = "\{dir}/worktrees"
+  let runs = "\{wt_root}/.runs"
+  @fs.mkdir(runs, recursive=true, allow_existing=true)
+  let state_dir = "\{dir}/state"
+  @fs.mkdir(state_dir, recursive=true, allow_existing=true)
+  let close_log = "\{dir}/closed.log"
+  let kill_log = "\{dir}/killed.log"
+  let script = "\{dir}/fake-rex-cleanup.sh"
+
+  // State files represent live blocks per session; `block close` removes them.
+  @fs.write_text("\{state_dir}/x-1", "block:x-1", create_mode=CreateOrTruncate)
+  @fs.write_text(
+    "\{state_dir}/watch-1",
+    "block:watch-1",
+    create_mode=CreateOrTruncate,
+  )
+  @fs.write_text(
+    "\{state_dir}/dead-1",
+    "block:dead-1",
+    create_mode=CreateOrTruncate,
+  )
+  @fs.write_text(
+    "\{state_dir}/legacy-1",
+    "block:legacy-1",
+    create_mode=CreateOrTruncate,
+  )
+  @fs.write_text(
+    "\{state_dir}/alive-1",
+    "block:alive-1",
+    create_mode=CreateOrTruncate,
+  )
+
+  let body =
+    $|#!/bin/sh
+    $|if [ "$1" = "-S" ]; then shift 2; fi
+    $|case "$1 $2" in
+    $|  "ls --json")
+    $|    echo '{"sessions":[{"session_id":"session:watch","label":"factorium"},{"session_id":"session:x","label":"factorium:x"},{"session_id":"session:empty","label":"factorium:empty"},{"session_id":"session:stale","label":"factorium:stale"}]}'
+    $|    ;;
+    $|  "session inspect")
+    $|    sid="$3"
+    $|    case "$sid" in
+    $|      session:watch)
+    $|        if [ -f "\{state_dir}/watch-1" ]; then
+    $|          echo '{"session_id":"session:watch","label":"factorium","windows":[{"window_id":"w:watch","label":"watch","focused_block_id":"block:watch-1"}]}'
+    $|        else
+    $|          echo '{"session_id":"session:watch","label":"factorium"}'
+    $|        fi
+    $|        ;;
+    $|      session:x)
+    $|        if [ -f "\{state_dir}/x-1" ]; then
+    $|          echo '{"session_id":"session:x","label":"factorium:x","windows":[{"window_id":"w:x","label":"x#1","focused_block_id":"block:x-1"}]}'
+    $|        else
+    $|          echo '{"session_id":"session:x","label":"factorium:x"}'
+    $|        fi
+    $|        ;;
+    $|      session:empty)
+    $|        echo '{"session_id":"session:empty","label":"factorium:empty"}'
+    $|        ;;
+    $|      session:stale)
+    $|        if [ -f "\{state_dir}/dead-1" ] || [ -f "\{state_dir}/legacy-1" ] || [ -f "\{state_dir}/alive-1" ]; then
+    $|          wins=""
+    $|          [ -f "\{state_dir}/dead-1" ] && wins="${wins}"'{"window_id":"w:d","label":"d","focused_block_id":"block:dead-1"},'
+    $|          [ -f "\{state_dir}/legacy-1" ] && wins="${wins}"'{"window_id":"w:l","label":"l","focused_block_id":"block:legacy-1"},'
+    $|          [ -f "\{state_dir}/alive-1" ] && wins="${wins}"'{"window_id":"w:a","label":"a","focused_block_id":"block:alive-1"},'
+    $|          wins="${wins%,}"
+    $|          printf '{"session_id":"session:stale","label":"factorium:stale","windows":[%s]}\{"\\n"}' "$wins"
+    $|        else
+    $|          echo '{"session_id":"session:stale","label":"factorium:stale"}'
+    $|        fi
+    $|        ;;
+    $|    esac
+    $|    ;;
+    $|  "window new")
+    $|    echo '{"window_id":"w:run","block_id":"block:run-once"}'
+    $|    ;;
+    $|  "block call")
+    $|    case "$7" in
+    $|      process) echo '{"last_exit":{"exit_code":0}}' ;;
+    $|      format) echo '{"content":"done"}' ;;
+    $|    esac
+    $|    ;;
+    $|  "block close")
+    $|    handle="$4"
+    $|    echo "$handle" >> "\{close_log}"
+    $|    case "$handle" in
+    $|      block:x-1) rm -f "\{state_dir}/x-1" ;;
+    $|      block:watch-1) rm -f "\{state_dir}/watch-1" ;;
+    $|      block:dead-1) rm -f "\{state_dir}/dead-1" ;;
+    $|      block:legacy-1) rm -f "\{state_dir}/legacy-1" ;;
+    $|      block:alive-1) rm -f "\{state_dir}/alive-1" ;;
+    $|    esac
+    $|    exit 0
+    $|    ;;
+    $|  "session kill")
+    $|    echo "$3" >> "\{kill_log}"
+    $|    exit 0
+    $|    ;;
+    $|  *)
+    $|    echo "unexpected: $*" >&2
+    $|    exit 1
+    $|    ;;
+    $|esac
+    $|
+  @fs.write_text(script, body, create_mode=CreateOrTruncate, permission=0o755)
+  let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
+
+  // Obtain a guaranteed-dead pid by running `/usr/bin/true` to completion.
+  let mut dead_pid = 0
+  @async.with_task_group(group => {
+    let p = @process.spawn(
+      group,
+      "/usr/bin/true",
+      [],
+      stdin=Empty,
+      stdout=Discard,
+      stderr=Discard,
+    )
+    dead_pid = p.pid
+    let _ = p.wait()
+  })
+
+  // Hold a live child process to represent an active `terminal run` owner.
+  @async.with_task_group(group => {
+    let alive = @process.spawn(
+      group,
+      "/bin/sleep",
+      ["30"],
+      stdin=Empty,
+      stdout=Discard,
+      stderr=Discard,
+      no_wait=true,
+    )
+    @fs.write_text(
+      "\{runs}/block-dead-1",
+      @core.format_run_marker("block:dead-1", dead_pid),
+      create_mode=CreateOrTruncate,
+    )
+    @fs.write_text(
+      "\{runs}/block-legacy-1",
+      "block:legacy-1",
+      create_mode=CreateOrTruncate,
+    )
+    @fs.write_text(
+      "\{runs}/block-alive-1",
+      @core.format_run_marker("block:alive-1", alive.pid),
+      create_mode=CreateOrTruncate,
+    )
+
+    // 1. `terminal list` sweeps dead-pid and no-pid markers, keeps live-pid marker,
+    // and deletes already-empty `factorium:empty` session.
+    let (cl, ol, el) = run(["terminal", "list"], exe~, extra_env=env)
+    assert_eq((cl, el), (0, ""))
+    assert_eq(@json.parse(ol), {
+      "terminals": [
+        { "handle": "block:watch-1", "title": "watch" },
+        { "handle": "block:x-1", "title": "x#1" },
+      ],
+    })
+    assert_false(@fs.exists("\{runs}/block-dead-1"))
+    assert_false(@fs.exists("\{runs}/block-legacy-1"))
+    assert_true(@fs.exists("\{runs}/block-alive-1"))
+    let closed_after_list = @fs.read_text(close_log)
+    assert_true(closed_after_list.contains("block:dead-1"))
+    assert_true(closed_after_list.contains("block:legacy-1"))
+    assert_false(closed_after_list.contains("block:alive-1"))
+    assert_eq(@fs.read_text(kill_log), "session:empty\n")
+
+    // 2. Closing the last block of `factorium:x` deletes `session:x`.
+    @fs.remove(kill_log, allow_missing=true)
+    let (cx, ox, ex) = run(
+      ["terminal", "close", "--handle", "block:x-1"],
+      exe~,
+      extra_env=env,
+    )
+    assert_eq((cx, ex), (0, ""))
+    assert_eq(@json.parse(ox), { "ok": true })
+    let killed_after_x = @fs.read_text(kill_log)
+    assert_true(killed_after_x.contains("session:x"))
+    assert_false(killed_after_x.contains("session:watch"))
+
+    // 3. Closing the last block of `factorium` (watch) deletes no session for it.
+    @fs.remove(kill_log, allow_missing=true)
+    let (cw, ow, ew) = run(
+      ["terminal", "close", "--handle", "block:watch-1"],
+      exe~,
+      extra_env=env,
+    )
+    assert_eq((cw, ew), (0, ""))
+    assert_eq(@json.parse(ow), { "ok": true })
+    let killed_after_w = @fs.read_text(kill_log) catch { _ => "" }
+    assert_false(killed_after_w.contains("session:watch"))
+
+    alive.cancel()
+  })
+
+  // 4. Once `alive` is gone, `terminal run` sweeps its now-stale marker, deletes
+  // the emptied `session:stale`, and deletes `session:x` when the run finishes.
+  @fs.remove(close_log, allow_missing=true)
+  @fs.remove(kill_log, allow_missing=true)
+  let (cr, or_, er) = run(
+    [
+      "terminal", "run", "--dir", dir, "--title", "once", "--command", "true", "--group",
+      "factorium:x",
+    ],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((cr, er), (0, ""))
+  assert_eq(@json.parse(or_), {
+    "exit_code": 0,
+    "timed_out": false,
+    "output": "done",
+  })
+  assert_false(@fs.exists("\{runs}/block-alive-1"))
+  let closed_after_run = @fs.read_text(close_log)
+  assert_true(closed_after_run.contains("block:alive-1"))
+  assert_true(closed_after_run.contains("block:run-once"))
+  let killed_after_run = @fs.read_text(kill_log)
+  assert_true(killed_after_run.contains("session:stale"))
+  assert_true(killed_after_run.contains("session:x"))
+  assert_false(killed_after_run.contains("session:watch"))
+
+  @fs.remove(dir, recursive=true, allow_missing=true)
+}
+
+///|
+async test "terminal run --help documents closing the window when ended" {
+  let (code, out, err) = run(["terminal", "run", "--help"])
+  assert_eq((code, err), (0, ""))
+  assert_true(out.contains("closes the window when it finishes or is ended"))
 }
 
 ///|

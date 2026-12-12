@@ -9,6 +9,64 @@ test "exit codes and helpers" {
   assert_true(@core.is_factorium_session("factorium"))
   assert_true(@core.is_factorium_session("factorium:web"))
   assert_false(@core.is_factorium_session("Onboarding"))
+  assert_false(@core.is_checkout_session("factorium"))
+  assert_false(@core.is_checkout_session("factorium:"))
+  assert_true(@core.is_checkout_session("factorium:web"))
+  assert_true(@core.is_checkout_session("factorium:factorium"))
+  assert_false(@core.is_checkout_session("Onboarding"))
+}
+
+///|
+test "session_has_blocks and run marker codec" {
+  assert_false(@core.session_has_blocks({ "session_id": "s1" }))
+  assert_false(
+    @core.session_has_blocks({ "session_id": "s1", "windows": Json::null() }),
+  )
+  assert_false(@core.session_has_blocks({ "session_id": "s1", "windows": [] }))
+  assert_true(
+    @core.session_has_blocks({ "windows": [{ "focused_block_id": "block:1" }] }),
+  )
+  assert_true(
+    @core.session_has_blocks({
+      "windows": [{ "layers": [{ "blocks": [{ "block_id": "block:1" }] }] }],
+    }),
+  )
+  assert_false(
+    @core.session_has_blocks({
+      "windows": [
+        Json::null(),
+        { "focused_block_id": "" },
+        { "focused_block_id": "", "layers": [{ "blocks": [] }] },
+      ],
+    }),
+  )
+  assert_true(@core.session_has_blocks(Json::null()))
+  assert_true(@core.session_has_blocks({ "windows": "unexpected" }))
+
+  let encoded = @core.format_run_marker("block:1", 4321)
+  assert_eq(
+    @core.parse_run_marker(encoded),
+    Some({ handle: "block:1", pid: Some(4321), }),
+  )
+  assert_eq(
+    @core.parse_run_marker("block:legacy\n"),
+    Some({ handle: "block:legacy", pid: None, }),
+  )
+  assert_eq(
+    @core.parse_run_marker("{\"handle\":\"block:nopid\"}"),
+    Some({ handle: "block:nopid", pid: None, }),
+  )
+  assert_eq(
+    @core.parse_run_marker("{\"handle\":\"block:badpid\",\"pid\":0}"),
+    Some({ handle: "block:badpid", pid: None, }),
+  )
+  assert_eq(
+    @core.parse_run_marker("{\"handle\":\"block:frac\",\"pid\":1.5}"),
+    Some({ handle: "block:frac", pid: None, }),
+  )
+  assert_eq(@core.parse_run_marker("   \n"), None)
+  assert_eq(@core.parse_run_marker("{}"), None)
+  assert_eq(@core.parse_run_marker("{\"handle\":\"  \"}"), None)
 }
 
 ///|
