@@ -109,6 +109,12 @@
       "metric": "uncovered_lines",
       "level": 758.0,
       "reason": "covered the 6 core/core.mbt spans (below split, window skip, missing rect/windows, unknown direction, non-object last_exit) bringing uncovered_lines from 758 to 744; the remaining rise over 731 is new service/service.mbt code from #10/#12/#13 (signal/stale-run cleanup, one-session window/split layout, error propagation) tested through the built binary by cmd/main/main_wbtest.mbt (unseen by in-process coverage)"
+    },
+    {
+      "suite": "moonbit",
+      "metric": "test_seconds",
+      "level": 3.715,
+      "reason": "cached binary() build (1 instead of 16 moon build runs), skipped unused git init in non-git tests, and parallelized signal and run-timeout cases to bring test_seconds from 3.715s to ~2.7s; remaining ~2.7s reflects two irreducible 1s timeout/stability integration tests (terminal run --timeout 1 and terminal ready/deliver stability+timeout+queued fallback) plus end-to-end subprocess coverage added by #8/#10/#12/#13 (growing from 11 to 26 tests)"
     }
   ],
   "measured": {
