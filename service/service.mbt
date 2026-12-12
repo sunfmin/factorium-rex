@@ -127,17 +127,17 @@ async fn write_json_record(
 }
 
 ///|
-async fn read_json_records(dir : String) -> Array[(String, Json)] {
+async fn read_json_records(dir : String) -> Array[(String, Json?)] {
   let entries = @fs.readdir(dir) catch { _ => return [] }
   entries.sort()
-  let out : Array[(String, Json)] = []
+  let out : Array[(String, Json?)] = []
   for name in entries {
     if !name.has_suffix(".json") {
       continue
     }
     let full = "\{dir}/\{name}"
     let raw = @fs.read_text(full) catch { _ => continue }
-    let parsed = @json.parse(raw) catch { _ => continue }
+    let parsed : Json? = Some(@json.parse(raw)) catch { _ => None }
     out.push((full, parsed))
   }
   out
@@ -168,17 +168,20 @@ fn pid_is_alive(pid : Int32) -> Bool {
 }
 
 ///|
-async fn mark_run_block(handle : String) -> Unit {
-  @fs.mkdir(runs_dir(), recursive=true, allow_existing=true) catch {
-    _ => return
+async fn mark_run_block(handle : String) -> Result[Unit, String] {
+  let dir = runs_dir()
+  @fs.mkdir(dir, recursive=true, allow_existing=true) catch {
+    err => return Err("mkdir \{dir}: \{err}")
   }
+  let path = run_marker_for(handle)
   @fs.write_text(
-    run_marker_for(handle),
+    path,
     @core.format_run_marker(handle, current_pid()),
     create_mode=CreateOrTruncate,
   ) catch {
-    _ => ()
+    err => return Err("write \{path}: \{err}")
   }
+  Ok(())
 }
 
 ///|
@@ -328,7 +331,7 @@ async fn write_meta(m : Meta) -> Result[Unit, String] {
 async fn read_all_meta() -> Array[(String, Meta)] {
   let out : Array[(String, Meta)] = []
   for pair in read_json_records(meta_dir()) {
-    if meta_from_json(pair.1) is Some(m) {
+    if pair.1 is Some(json) && meta_from_json(json) is Some(m) {
       out.push((pair.0, m))
     }
   }
@@ -414,13 +417,26 @@ async fn handle_worktree_create(
 
 ///|
 async fn handle_worktree_list() -> @core.Answer {
-  let metas = read_all_meta()
   let out : Array[@core.WorktreeEntry] = []
-  for pair in metas {
-    let m = pair.1
-    let exists = @fs.exists(m.path) catch { _ => false }
-    if exists {
-      out.push({ path: m.path, name: m.name, comment: m.comment, })
+  for pair in read_json_records(meta_dir()) {
+    let parsed = match pair.1 {
+      Some(json) => meta_from_json(json)
+      None => None
+    }
+    let keep = match parsed {
+      Some(m) => {
+        let exists = @fs.exists(m.path) catch { _ => false }
+        if exists {
+          out.push({ path: m.path, name: m.name, comment: m.comment, })
+        }
+        exists
+      }
+      None => false
+    }
+    if !keep {
+      @fs.remove(pair.0, allow_missing=true) catch {
+        _ => ()
+      }
     }
   }
   @core.Answer::Worktrees(worktrees=FixedArray::from_array(out))
@@ -478,8 +494,9 @@ async fn list_factorium_terminals() -> Result[
 ] {
   let records : Array[(String, @core.TerminalEntry)] = []
   for pair in read_json_records(terminals_dir()) {
-    let parsed : @core.TerminalEntry? = Some(@json.from_json(pair.1)) catch {
-      _ => None
+    let parsed : @core.TerminalEntry? = match pair.1 {
+      Some(json) => Some(@json.from_json(json)) catch { _ => None }
+      None => None
     }
     match parsed {
       Some(entry) if entry.handle != "" => records.push((pair.0, entry))
@@ -536,26 +553,32 @@ async fn block_cwd(handle : String) -> String? {
 }
 
 ///|
-async fn clear_worktree_terminals(path : String) -> Unit {
+async fn clear_worktree_terminals(path : String) -> Result[Unit, String] {
   let terms = match list_factorium_terminals() {
     Ok(t) => t
-    Err(_) => return
+    Err(e) => return Err(e)
   }
   let prefix = if path.has_suffix("/") { path } else { "\{path}/" }
+  let mut first_err : String? = None
   for t in terms {
     match block_cwd(t.handle) {
       Some(cwd) if cwd == path || cwd.has_prefix(prefix) =>
-        if close_block(t.handle) is Ok(_) {
-          remove_terminal_record(t.handle)
+        match close_block(t.handle) {
+          Ok(_) => remove_terminal_record(t.handle)
+          Err(e) => if first_err is None { first_err = Some(e) }
         }
       _ => ()
     }
+  }
+  match first_err {
+    Some(e) => Err(e)
+    None => Ok(())
   }
 }
 
 ///|
 async fn handle_worktree_remove(path : String) -> @core.Answer {
-  clear_worktree_terminals(path)
+  let _ = clear_worktree_terminals(path)
   let metas = read_all_meta()
   let mut repo = ""
   let mut meta_file = ""
@@ -793,7 +816,10 @@ async fn handle_terminal_run(
     Err(e) => return @core.Answer::backend(e)
   }
   let outcome : (@core.Answer, Bool)? = @async.handle_cancellation(async fn() {
-    mark_run_block(handle)
+    match mark_run_block(handle) {
+      Ok(_) => ()
+      Err(e) => return (@core.Answer::backend(e), true)
+    }
     let deadline : Int64? = timeout.map(s => @async.now() + s.to_int64() * 1000L)
     for ;; {
       match query_process_state(handle) {
@@ -1049,10 +1075,11 @@ pub async fn handle(request : @core.Request) -> @core.Answer {
     WorktreeSet(path~, name~, comment~) =>
       handle_worktree_set(path, name, comment)
     WorktreeRemove(path~) => handle_worktree_remove(path)
-    WorktreeClear(path~) => {
-      clear_worktree_terminals(path)
-      @core.Answer::Ok
-    }
+    WorktreeClear(path~) =>
+      match clear_worktree_terminals(path) {
+        Ok(_) => @core.Answer::Ok
+        Err(e) => @core.Answer::backend(e)
+      }
     TerminalOpen(dir~, title~, command~, group~) =>
       handle_terminal_open(dir, title, command, group)
     TerminalRun(dir~, title~, command~, group~, timeout~) =>
