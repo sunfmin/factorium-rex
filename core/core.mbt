@@ -366,6 +366,85 @@ pub fn is_factorium_session(label : String) -> Bool {
 }
 
 ///|
+/// Whether a Rex session label is a per-checkout session
+/// (`"factorium:<checkout>"`), never the watch `"factorium"` session.
+pub fn is_checkout_session(label : String) -> Bool {
+  label.has_prefix("factorium:") && label.length() > "factorium:".length()
+}
+
+///|
+/// Whether a Rex `session inspect --json` reply contains any blocks.
+/// Returns `true` on malformed input so callers never delete an unreadable session.
+pub fn session_has_blocks(json : Json) -> Bool {
+  guard json is Object(m) else { return true }
+  match m.get("windows") {
+    None | Some(Null) => false
+    Some(Array(windows)) =>
+      windows
+      .iter()
+      .any(w => {
+        guard w is Object(wm) else { return false }
+        if wm.get("focused_block_id") is Some(String(id)) && id != "" {
+          return true
+        }
+        guard wm.get("layers") is Some(Array(layers)) else { return false }
+        layers
+        .iter()
+        .any(l => {
+          l is Object(lm) &&
+          lm.get("blocks") is Some(Array(blocks)) &&
+          !blocks.is_empty()
+        })
+      })
+    Some(_) => true
+  }
+}
+
+///|
+/// One transient `terminal run` marker stored under `.runs/`.
+/// `pid` is `None` for legacy markers without a pid (treated as stale).
+#derive(Eq, Debug)
+pub(all) struct RunMarker {
+  handle : String
+  pid : Int32?
+}
+
+///|
+/// Encodes a run marker with its block handle and owning process id.
+pub fn format_run_marker(handle : String, pid : Int32) -> String {
+  Json::object({
+    "handle": ToJson::to_json(handle),
+    "pid": ToJson::to_json(pid),
+  }).stringify()
+}
+
+///|
+/// Parses a run marker file's text. JSON objects carry `handle` and optional
+/// positive `pid`; legacy plain-text markers carry only `handle` with `pid = None`.
+pub fn parse_run_marker(raw : String) -> RunMarker? {
+  let trimmed = raw.trim().to_owned()
+  if trimmed == "" {
+    return None
+  }
+  let parsed : Json? = Some(@json.parse(trimmed)) catch { _ => None }
+  guard parsed is Some(Object(m)) else {
+    return Some({ handle: trimmed, pid: None, })
+  }
+  guard m.get("handle") is Some(String(h)) else { return None }
+  let handle = h.trim().to_owned()
+  if handle == "" {
+    return None
+  }
+  let pid = match m.get("pid") {
+    Some(Number(n, ..)) if n >= 1.0 &&
+      n <= 2147483647.0 &&
+      n.to_int().to_double() == n => Some(n.to_int())
+    _ => None
+  }
+  Some({ handle, pid, })
+}
+
+///|
 /// Whether a Rex terminal process is still running or has exited.
 #derive(Eq, Debug)
 pub(all) enum ProcessState {
