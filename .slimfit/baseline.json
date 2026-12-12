@@ -35,6 +35,14 @@
       "commits_90d": 8,
       "commits_total": 8,
       "reason": "Already a deep module: exposes a single public interface (pub async fn handle(@core.Request) -> @core.Answer) hiding all git/Rex/worktree-meta/run-tracking effects behind it; pure decisions live in core, tests cross the external CLI seam without reaching past the interface, and recent commits reflect initial feature additions plus two consolidation passes rather than architectural churn"
+    },
+    {
+      "suite": "moonbit",
+      "file": "core/core.mbt",
+      "prod_lines": 507,
+      "commits_90d": 8,
+      "commits_total": 8,
+      "reason": "Already a deep pure module: owns the backend CLI wire types (Request, Answer, Refusal, proved 0..=125 ExitCode) and pure domain decisions (plan_window_split, prepare_send_chunks, run-marker/process/OSC-7501/mode-2004 parsing, group-to-window mapping) behind a cohesive zero-I/O interface; core_test.mbt is strictly black-box across the public seam, no pass-through wrappers exist, and the 8 commits in 90d were initial feature builds (v0.1.0..v0.1.4) rather than interface churn"
     }
   ],
   "kept_spans": [
