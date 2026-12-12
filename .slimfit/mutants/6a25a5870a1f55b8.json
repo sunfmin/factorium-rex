@@ -1,0 +1,40 @@
+{
+  "tree": "7545660b90d7489c551f3949883b984330acf100+6e2392aa937a630a",
+  "picker": "codex:01a269cf-3637-7f00-8082-492beb90fee1:default",
+  "author": "agy:674b0b83-6cb6-5bf9-a7af-a66d86b3f149:default",
+  "picks": {
+    "moonbit": [
+      {
+        "name": "service/service.mbt:724:25: replace == with != in open_window [m-8c9190e1f993727e]",
+        "why": "The window creation tests shown never return not-found on the first attempt, so losing the retry for a session deleted between lookup and creation could go unnoticed.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "service/service.mbt:799:53: replace true with false in handle_terminal_run [m-d5750e2c323ef979]",
+        "why": "The run tests shown cover exits, timeout, signals, and an already-closed block, leaving cleanup after a process-query error unverified.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "service/service.mbt:826:8: replace closed is Ok(_) with true in handle_terminal_run [m-efe36f3958d769af]",
+        "why": "The cleanup tests check marker removal after a successful close, so discarding the marker after a failed close could go unnoticed.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "service/service.mbt:565:6: replace closed_any with false in clear_worktree_terminals [m-cad8afb9b6062f51]",
+        "why": "The session deletion assertions exercise run, list, and explicit close, leaving pruning after a worktree cleanup closes its last terminal unverified.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "service/service.mbt:463:6: replace sid == \"\" || !@core.is_checkout_session(label) with false in prune_session_if_empty [m-649d3149942fab0a]",
+        "why": "The shared kill helper still protects the watch session, so kill-log assertions would miss an unnecessary inspect during targeted run cleanup.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      }
+    ]
+  },
+  "added_lines": 223
+}

@@ -1209,6 +1209,141 @@ async test "terminal list ignores user blocks, drops dead records, and sweeps st
 }
 
 ///|
+async test "open_block retry, run error cleanup, and failed-close marker retention" {
+  let exe = binary()
+  let dir = "/tmp/factorium-rex-mutants-test-\{@async.now()}"
+  let wt_root = "\{dir}/worktrees"
+  @fs.mkdir(dir, recursive=true, allow_existing=true)
+  let retry_flag = "\{dir}/retry-once.flag"
+  let close_log = "\{dir}/closed.log"
+  let script = "\{dir}/fake-rex-mutants.sh"
+  let body =
+    $|#!/bin/sh
+    $|if [ "$1" = "-S" ]; then shift 2; fi
+    $|case "$1 $2" in
+    $|  "ls --json")
+    $|    if [ -f "\{retry_flag}" ]; then
+    $|      echo '{"sessions":[]}'
+    $|    else
+    $|      echo '{"sessions":[{"session_id":"session:stale-retry","label":"factorium"}]}'
+    $|    fi
+    $|    ;;
+    $|  "api call")
+    $|    echo '{"session_id":"session:fresh-retry"}'
+    $|    ;;
+    $|  "session inspect")
+    $|    printf '{"session_id":"%s","label":"factorium","windows":[]}\{"\\n"}' "$3"
+    $|    ;;
+    $|  "window new")
+    $|    sid="$4"
+    $|    wlabel="$5"
+    $|    if [ "$sid" = "session:stale-retry" ]; then
+    $|      touch "\{retry_flag}"
+    $|      echo "Error: session not_found" >&2
+    $|      exit 1
+    $|    fi
+    $|    printf '{"window_id":"w:%s","block_id":"block:%s"}\{"\\n"}' "$wlabel" "$wlabel"
+    $|    ;;
+    $|  "block rename")
+    $|    exit 0
+    $|    ;;
+    $|  "block call")
+    $|    handle="$4"
+    $|    method="$7"
+    $|    case "$method" in
+    $|      process)
+    $|        case "$handle" in
+    $|          block:proc-err)
+    $|            echo "Error: daemon busy" >&2
+    $|            exit 1
+    $|            ;;
+    $|          block:close-fail)
+    $|            echo '{"last_exit":{"exit_code":0}}'
+    $|            ;;
+    $|          *)
+    $|            echo "unexpected process handle: $handle" >&2
+    $|            exit 1
+    $|            ;;
+    $|        esac
+    $|        ;;
+    $|      format)
+    $|        echo '{"content":"ok"}'
+    $|        ;;
+    $|      *)
+    $|        echo "unexpected method: $method" >&2
+    $|        exit 1
+    $|        ;;
+    $|    esac
+    $|    ;;
+    $|  "block close")
+    $|    if [ "$4" = "block:close-fail" ]; then
+    $|      echo "Error: daemon unreachable" >&2
+    $|      exit 1
+    $|    fi
+    $|    echo "$4" >> "\{close_log}"
+    $|    exit 0
+    $|    ;;
+    $|  *)
+    $|    echo "unexpected: $*" >&2
+    $|    exit 1
+    $|    ;;
+    $|esac
+    $|
+  @fs.write_text(script, body, create_mode=CreateOrTruncate, permission=0o755)
+  let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
+
+  // 1. `open_block` retries once when `window new` fails with not_found for a stale session.
+  let (c1, o1, e1) = run(
+    [
+      "terminal", "open", "--dir", dir, "--title", "retry", "--command", "true",
+      "--group", "factorium:retry",
+    ],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((c1, e1), (0, ""))
+  assert_eq(@json.parse(o1), { "handle": "block:retry" })
+  assert_true(@fs.exists(retry_flag))
+
+  // 2. `terminal run` still closes the block and removes its marker on a process-query error.
+  let (c2, o2, e2) = run(
+    [
+      "terminal", "run", "--dir", dir, "--title", "proc-err", "--command", "true",
+      "--group", "factorium:proc-err",
+    ],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((c2, e2), (1, ""))
+  let refused : @core.Answer = @json.from_json(@json.parse(o2))
+  guard refused is Refused(faults~, ..) && faults.length() == 1 else {
+    fail("expected Refused, got \{o2}")
+  }
+  assert_eq(faults[0].code, Backend)
+  assert_true(@fs.read_text(close_log).contains("block:proc-err"))
+  assert_false(@fs.exists("\{wt_root}/.runs/block-proc-err"))
+
+  // 3. `terminal run` keeps the run marker when closing the block fails, so a later sweep can retry.
+  let (c3, o3, e3) = run(
+    [
+      "terminal", "run", "--dir", dir, "--title", "close-fail", "--command", "true",
+      "--group", "factorium:close-fail",
+    ],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((c3, e3), (0, ""))
+  assert_eq(@json.parse(o3), {
+    "exit_code": 0,
+    "timed_out": false,
+    "output": "ok",
+  })
+  assert_true(@fs.exists("\{wt_root}/.runs/block-close-fail"))
+
+  @fs.remove(dir, recursive=true, allow_missing=true)
+}
+
+///|
 async test "terminal --help documents one session, window per group, and split per terminal" {
   let (code, out, err) = run(["terminal", "--help"])
   assert_eq((code, err), (0, ""))
