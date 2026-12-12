@@ -1453,17 +1453,25 @@ async test "worktree clear propagates Rex failures, list prunes stale meta, remo
     fail("expected WorktreeCreated, got \{o2}")
   }
 
-  // 1. Delete `wt_gone` on disk and inject malformed/unparseable meta files;
+  // 1. Delete `wt_gone` on disk and inject malformed/unparseable/unstatable meta files;
   // `worktree list` returns only `wt_keep` and prunes all stale/bad meta files.
   @fs.remove(wt_gone, recursive=true, allow_missing=true)
+  let not_a_dir = "\{dir}/not-a-dir"
+  @fs.write_text(not_a_dir, "file", create_mode=CreateOrTruncate)
   let malformed_meta = "\{wt_root}/.meta/malformed.json"
   let corrupt_meta = "\{wt_root}/.meta/corrupt.json"
+  let enotdir_meta = "\{wt_root}/.meta/enotdir.json"
   @fs.write_text(
     malformed_meta,
     "{\"foo\":\"bar\"}",
     create_mode=CreateOrTruncate,
   )
   @fs.write_text(corrupt_meta, "{not json", create_mode=CreateOrTruncate)
+  @fs.write_text(
+    enotdir_meta,
+    "{\"path\":\"\{not_a_dir}/child\",\"repo\":\"\{repo}\",\"name\":\"bad\",\"comment\":\"enotdir\"}",
+    create_mode=CreateOrTruncate,
+  )
   let (cl, ol, el) = run(["worktree", "list"], exe~, extra_env=env)
   assert_eq((cl, el), (0, ""))
   assert_eq(@json.parse(ol), {
@@ -1473,14 +1481,22 @@ async test "worktree clear propagates Rex failures, list prunes stale meta, remo
   })
   assert_false(@fs.exists(malformed_meta))
   assert_false(@fs.exists(corrupt_meta))
+  assert_false(@fs.exists(enotdir_meta))
   assert_eq(@fs.readdir("\{wt_root}/.meta").length(), 1)
 
-  // 2. `worktree clear` propagates Rex unreachable and `block close` failures as exit 1 backend refusals.
+  // 2. `worktree clear` propagates Rex unreachable and `block close` failures as exit 1 backend refusals,
+  // preserving the first `block close` error when multiple closes fail.
   @fs.mkdir("\{wt_root}/.terminals", recursive=true, allow_existing=true)
   let term_rec = "\{wt_root}/.terminals/block-1.json"
+  let term_rec2 = "\{wt_root}/.terminals/block-2.json"
   @fs.write_text(
     term_rec,
     "{\"handle\":\"block:1\",\"title\":\"t1\"}",
+    create_mode=CreateOrTruncate,
+  )
+  @fs.write_text(
+    term_rec2,
+    "{\"handle\":\"block:2\",\"title\":\"t2\"}",
     create_mode=CreateOrTruncate,
   )
   let (cu, ou, eu) = run(["worktree", "clear", "--path", wt_keep], exe~, extra_env={
@@ -1489,6 +1505,7 @@ async test "worktree clear propagates Rex failures, list prunes stale meta, remo
   })
   let _ = assert_backend_refused(cu, ou, eu)
   assert_true(@fs.exists(term_rec))
+  assert_true(@fs.exists(term_rec2))
 
   let close_fail_rex = "\{dir}/close-fail-rex.sh"
   let close_fail_body =
@@ -1499,13 +1516,17 @@ async test "worktree clear propagates Rex failures, list prunes stale meta, remo
     $|    echo '{"sessions":[{"session_id":"session:1","label":"factorium"}]}'
     $|    ;;
     $|  "session inspect")
-    $|    echo '{"session_id":"session:1","label":"factorium","windows":[{"window_id":"w:1","label":"web","layers":[{"kind":"tiled","blocks":[{"block_id":"block:1"}]}]}]}'
+    $|    echo '{"session_id":"session:1","label":"factorium","windows":[{"window_id":"w:1","label":"web","layers":[{"kind":"tiled","blocks":[{"block_id":"block:1"},{"block_id":"block:2"}]}]}]}'
     $|    ;;
     $|  "block call")
     $|    echo '{"last_exit":null,"child":{"cwd":"\{wt_keep}"}}'
     $|    ;;
     $|  "block close")
-    $|    echo "Error: permission denied" >&2
+    $|    if [ "$4" = "block:1" ]; then
+    $|      echo "Error: permission denied first" >&2
+    $|    else
+    $|      echo "Error: permission denied second" >&2
+    $|    fi
     $|    exit 1
     $|    ;;
     $|  *)
@@ -1525,8 +1546,9 @@ async test "worktree clear propagates Rex failures, list prunes stale meta, remo
     "FACTORIUM_REX_WORKTREES": wt_root,
   })
   let msg = assert_backend_refused(cf, of, ef)
-  assert_true(msg.contains("permission denied"))
+  assert_true(msg.contains("permission denied first"))
   assert_true(@fs.exists(term_rec))
+  assert_true(@fs.exists(term_rec2))
 
   // 3. `worktree remove` keeps terminal cleanup best-effort (even when Rex is unreachable)
   // and falls back to recursive removal + `git worktree prune` when `git worktree remove` fails.

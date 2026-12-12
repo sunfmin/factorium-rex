@@ -1,12 +1,12 @@
 {
   "suites": {
     "moonbit": {
-      "prod_lines": 2765,
-      "test_lines": 1400,
-      "tests": 21,
+      "prod_lines": 2900,
+      "test_lines": 2037,
+      "tests": 26,
       "failures": 0,
       "test_seconds": 0.658,
-      "covered_lines": 376,
+      "covered_lines": 416,
       "uncovered_lines": 713
     }
   },
@@ -17,6 +17,13 @@
       "from": 0.0,
       "to": 1.0,
       "reason": "service/service.mbt:718 (rem < 200L) only caps the final poll sleep before timeout by at most 199ms; asserting a sub-200ms wall-clock margin on a subprocess test under host load would be flaky"
+    },
+    {
+      "suite": "moonbit",
+      "metric": "survived_mutants",
+      "from": 0.0,
+      "to": 1.0,
+      "reason": "service/service.mbt:437 (allow_missing=true vs false in handle_worktree_list) is inside catch { _ => () }, which discards NotFound identically so no input can distinguish them (factorium-rex#15)"
     }
   ],
   "kept": [],
@@ -66,8 +73,8 @@
   ],
   "measured": {
     "moonbit": {
-      "uncovered_lines": 731,
-      "test_seconds": 1.826
+      "uncovered_lines": 758,
+      "test_seconds": 3.715
     }
   }
 }

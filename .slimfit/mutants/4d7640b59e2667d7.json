@@ -1,0 +1,34 @@
+{
+  "tree": "d931efebe3298fba544d04735e1794e3827cf134+7a936a0ae5b5b154",
+  "picker": "codex:01a26a10-206e-7d82-be39-4a9003d94716:default",
+  "author": "agy:5f7f586b-59e0-501e-9869-a9eba78e361c:default",
+  "picks": {
+    "moonbit": [
+      {
+        "name": "service/service.mbt:568:24: replace first_err is None with true in clear_worktree_terminals [m-2c1845432c1feb19]",
+        "why": "The test exercises one failed close, so overwriting the first error with a second error would go unnoticed.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "service/service.mbt:428:54: replace false with true in handle_worktree_list [m-cded214d9375596b]",
+        "why": "The stale worktree fixture makes the existence check return false, leaving the behavior when the check raises untested.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "service/service.mbt:437:40: replace true with false in handle_worktree_list [m-5d35270d8cef8a81]",
+        "why": "Each stale record remains on disk until pruning, so the test never exercises a record disappearing before removal.",
+        "outcome": "survived",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "service/service.mbt:173:28: replace true with false in mark_run_block [m-718e21953ebae5bd]",
+        "why": "The marker test creates both worktrees roots up front, so it can pass even if marking fails to create missing parent directories.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      }
+    ]
+  },
+  "added_lines": 54
+}
