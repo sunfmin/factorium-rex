@@ -103,6 +103,14 @@
       "reason": "allow_missing=true vs false is inside catch { _ => () }, which discards every error including missing-file ENOENT, so no input can distinguish them"
     }
   ],
+  "kept_levels": [
+    {
+      "suite": "moonbit",
+      "metric": "uncovered_lines",
+      "level": 758.0,
+      "reason": "covered the 6 core/core.mbt spans (below split, window skip, missing rect/windows, unknown direction, non-object last_exit) bringing uncovered_lines from 758 to 744; the remaining rise over 731 is new service/service.mbt code from #10/#12/#13 (signal/stale-run cleanup, one-session window/split layout, error propagation) tested through the built binary by cmd/main/main_wbtest.mbt (unseen by in-process coverage)"
+    }
+  ],
   "measured": {
     "moonbit": {
       "uncovered_lines": 758,
