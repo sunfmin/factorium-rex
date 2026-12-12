@@ -43,6 +43,14 @@
       "commits_90d": 8,
       "commits_total": 8,
       "reason": "Already a deep pure module: owns the backend CLI wire types (Request, Answer, Refusal, proved 0..=125 ExitCode) and pure domain decisions (plan_window_split, prepare_send_chunks, run-marker/process/OSC-7501/mode-2004 parsing, group-to-window mapping) behind a cohesive zero-I/O interface; core_test.mbt is strictly black-box across the public seam, no pass-through wrappers exist, and the 8 commits in 90d were initial feature builds (v0.1.0..v0.1.4) rather than interface churn"
+    },
+    {
+      "suite": "moonbit",
+      "file": "cmd/main/main.mbt",
+      "prod_lines": 429,
+      "commits_90d": 5,
+      "commits_total": 5,
+      "reason": "Already a deep, cohesive CLI adapter at the external binary seam: exports no public MoonBit symbols, co-locates the declarative @help.Command manual schema with argv-to-@core.Request parsing and JSON/exit-code dispatch into @service.handle, is tested strictly through the built binary in main_wbtest.mbt (plus @help.check), and its 5 commits in 90d were initial CLI verb/help additions rather than structural churn"
     }
   ],
   "kept_spans": [
