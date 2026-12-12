@@ -1344,6 +1344,478 @@ async test "open_block retry, run error cleanup, and failed-close marker retenti
 }
 
 ///|
+fn assert_backend_refused(
+  code : Int32,
+  out : String,
+  err : String,
+) -> String raise {
+  assert_eq((code, err), (1, ""))
+  let refused : @core.Answer = @json.from_json(@json.parse(out))
+  guard refused is Refused(faults~, ..) && faults.length() == 1 else {
+    fail("expected Refused, got \{out}")
+  }
+  assert_eq(faults[0].code, Backend)
+  faults[0].message
+}
+
+///|
+async test "doctor reports findings when git, rex, or Rex server fails" {
+  let exe = binary()
+  let dir = "/tmp/factorium-rex-doctor-err-\{@async.now()}"
+  @fs.mkdir(dir, recursive=true, allow_existing=true)
+  let fail_bin = "\{dir}/fail.sh"
+  @fs.write_text(
+    fail_bin,
+    "#!/bin/sh\nexit 7\n",
+    create_mode=CreateOrTruncate,
+    permission=0o755,
+  )
+  let unreachable_rex = "\{dir}/unreachable-rex.sh"
+  @fs.write_text(
+    unreachable_rex,
+    "#!/bin/sh\nif [ \"$1\" = \"-S\" ]; then shift 2; fi\nif [ \"$1\" = \"version\" ]; then echo \"rex 1.0\"; exit 0; fi\necho \"server down\" >&2\nexit 1\n",
+    create_mode=CreateOrTruncate,
+    permission=0o755,
+  )
+
+  // 1. Missing binaries for both git and rex.
+  let (c1, o1, e1) = run(["doctor"], exe~, extra_env={
+    "FACTORIUM_GIT_BIN": "\{dir}/no-git",
+    "FACTORIUM_REX_BIN": "\{dir}/no-rex",
+  })
+  assert_eq((c1, e1), (0, ""))
+  let a1 : @core.Answer = @json.from_json(@json.parse(o1))
+  guard a1 is Doctor(findings=f1) && f1.length() == 2 else {
+    fail("expected 2 findings, got \{o1}")
+  }
+  assert_true(f1[0].finding.contains("no-git"))
+  assert_true(f1[1].finding.contains("no-rex"))
+
+  // 2. Non-zero exit codes from `git --version` and `rex version`.
+  let (c2, o2, e2) = run(["doctor"], exe~, extra_env={
+    "FACTORIUM_GIT_BIN": fail_bin,
+    "FACTORIUM_REX_BIN": fail_bin,
+  })
+  assert_eq((c2, e2), (0, ""))
+  let a2 : @core.Answer = @json.from_json(@json.parse(o2))
+  guard a2 is Doctor(findings=f2) && f2.length() == 2 else {
+    fail("expected 2 findings, got \{o2}")
+  }
+  assert_true(f2[0].finding.contains("exited 7"))
+  assert_true(f2[1].finding.contains("exited 7"))
+
+  // 3. `rex version` succeeds but `rex whoami --json` fails.
+  let (c3, o3, e3) = run(["doctor"], exe~, extra_env={
+    "FACTORIUM_REX_BIN": unreachable_rex,
+  })
+  assert_eq((c3, e3), (0, ""))
+  let a3 : @core.Answer = @json.from_json(@json.parse(o3))
+  guard a3 is Doctor(findings=f3) && f3.length() == 1 else {
+    fail("expected 1 finding, got \{o3}")
+  }
+  assert_true(f3[0].finding.contains("Rex server is unreachable"))
+  assert_true(f3[0].finding.contains("server down"))
+
+  @fs.remove(dir, recursive=true, allow_missing=true)
+}
+
+///|
+async test "worktree clear propagates Rex failures, list prunes stale meta, remove falls back" {
+  let exe = binary()
+  let (dir, script, repo, wt_root) = fake_env("wt-err")
+  let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
+
+  // Create two real worktrees.
+  let (c1, o1, e1) = run(
+    [
+      "worktree", "create", "--repo", repo, "--name", "keep", "--branch", "wt-keep",
+      "--rev", "HEAD", "--comment", "alive",
+    ],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((c1, e1), (0, ""))
+  let a1 : @core.Answer = @json.from_json(@json.parse(o1))
+  guard a1 is WorktreeCreated(path=wt_keep) else {
+    fail("expected WorktreeCreated, got \{o1}")
+  }
+  let (c2, o2, e2) = run(
+    [
+      "worktree", "create", "--repo", repo, "--name", "gone", "--branch", "wt-gone",
+      "--rev", "HEAD", "--comment", "stale",
+    ],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((c2, e2), (0, ""))
+  let a2 : @core.Answer = @json.from_json(@json.parse(o2))
+  guard a2 is WorktreeCreated(path=wt_gone) else {
+    fail("expected WorktreeCreated, got \{o2}")
+  }
+
+  // 1. Delete `wt_gone` on disk and inject malformed/unparseable meta files;
+  // `worktree list` returns only `wt_keep` and prunes all stale/bad meta files.
+  @fs.remove(wt_gone, recursive=true, allow_missing=true)
+  let malformed_meta = "\{wt_root}/.meta/malformed.json"
+  let corrupt_meta = "\{wt_root}/.meta/corrupt.json"
+  @fs.write_text(
+    malformed_meta,
+    "{\"foo\":\"bar\"}",
+    create_mode=CreateOrTruncate,
+  )
+  @fs.write_text(corrupt_meta, "{not json", create_mode=CreateOrTruncate)
+  let (cl, ol, el) = run(["worktree", "list"], exe~, extra_env=env)
+  assert_eq((cl, el), (0, ""))
+  assert_eq(@json.parse(ol), {
+    "worktrees": [
+      { "path": ToJson::to_json(wt_keep), "name": "keep", "comment": "alive" },
+    ],
+  })
+  assert_false(@fs.exists(malformed_meta))
+  assert_false(@fs.exists(corrupt_meta))
+  assert_eq(@fs.readdir("\{wt_root}/.meta").length(), 1)
+
+  // 2. `worktree clear` propagates Rex unreachable and `block close` failures as exit 1 backend refusals.
+  @fs.mkdir("\{wt_root}/.terminals", recursive=true, allow_existing=true)
+  let term_rec = "\{wt_root}/.terminals/block-1.json"
+  @fs.write_text(
+    term_rec,
+    "{\"handle\":\"block:1\",\"title\":\"t1\"}",
+    create_mode=CreateOrTruncate,
+  )
+  let (cu, ou, eu) = run(["worktree", "clear", "--path", wt_keep], exe~, extra_env={
+    "FACTORIUM_REX_BIN": "\{dir}/no-rex",
+    "FACTORIUM_REX_WORKTREES": wt_root,
+  })
+  let _ = assert_backend_refused(cu, ou, eu)
+  assert_true(@fs.exists(term_rec))
+
+  let close_fail_rex = "\{dir}/close-fail-rex.sh"
+  let close_fail_body =
+    $|#!/bin/sh
+    $|if [ "$1" = "-S" ]; then shift 2; fi
+    $|case "$1 $2" in
+    $|  "ls --json")
+    $|    echo '{"sessions":[{"session_id":"session:1","label":"factorium"}]}'
+    $|    ;;
+    $|  "session inspect")
+    $|    echo '{"session_id":"session:1","label":"factorium","windows":[{"window_id":"w:1","label":"web","layers":[{"kind":"tiled","blocks":[{"block_id":"block:1"}]}]}]}'
+    $|    ;;
+    $|  "block call")
+    $|    echo '{"last_exit":null,"child":{"cwd":"\{wt_keep}"}}'
+    $|    ;;
+    $|  "block close")
+    $|    echo "Error: permission denied" >&2
+    $|    exit 1
+    $|    ;;
+    $|  *)
+    $|    echo "unexpected: $*" >&2
+    $|    exit 1
+    $|    ;;
+    $|esac
+    $|
+  @fs.write_text(
+    close_fail_rex,
+    close_fail_body,
+    create_mode=CreateOrTruncate,
+    permission=0o755,
+  )
+  let (cf, of, ef) = run(["worktree", "clear", "--path", wt_keep], exe~, extra_env={
+    "FACTORIUM_REX_BIN": close_fail_rex,
+    "FACTORIUM_REX_WORKTREES": wt_root,
+  })
+  let msg = assert_backend_refused(cf, of, ef)
+  assert_true(msg.contains("permission denied"))
+  assert_true(@fs.exists(term_rec))
+
+  // 3. `worktree remove` keeps terminal cleanup best-effort (even when Rex is unreachable)
+  // and falls back to recursive removal + `git worktree prune` when `git worktree remove` fails.
+  let git_log = "\{dir}/git.log"
+  let fake_git = "\{dir}/fake-git.sh"
+  let fake_git_body =
+    $|#!/bin/sh
+    $|echo "$*" >> "\{git_log}"
+    $|case " $* " in
+    $|  *" worktree remove "*)
+    $|    echo "simulated git worktree remove failure" >&2
+    $|    exit 1
+    $|    ;;
+    $|esac
+    $|exec git "$@"
+    $|
+  @fs.write_text(
+    fake_git,
+    fake_git_body,
+    create_mode=CreateOrTruncate,
+    permission=0o755,
+  )
+  let (cr, or_, er) = run(["worktree", "remove", "--path", wt_keep], exe~, extra_env={
+    "FACTORIUM_GIT_BIN": fake_git,
+    "FACTORIUM_REX_BIN": "\{dir}/no-rex",
+    "FACTORIUM_REX_WORKTREES": wt_root,
+  })
+  assert_eq((cr, er), (0, ""))
+  assert_eq(@json.parse(or_), { "ok": true })
+  assert_false(@fs.exists(wt_keep))
+  assert_true(@fs.read_text(git_log).contains("worktree prune"))
+  assert_eq(@fs.readdir("\{wt_root}/.meta").length(), 0)
+
+  @fs.remove(dir, recursive=true, allow_missing=true)
+}
+
+///|
+async test "terminal ready screen-stability/exit/timeout and deliver interrupt+queued fallback" {
+  let exe = binary()
+  let dir = "/tmp/factorium-rex-ready-deliver-\{@async.now()}"
+  let wt_root = "\{dir}/worktrees"
+  @fs.mkdir(dir, recursive=true, allow_existing=true)
+  let tick_file = "\{dir}/tick"
+  let events_log = "\{dir}/events.log"
+  let script = "\{dir}/fake-rex-rd.sh"
+  let body =
+    $|#!/bin/sh
+    $|if [ "$1" = "-S" ]; then shift 2; fi
+    $|case "$1 $2" in
+    $|  "block call")
+    $|    handle="$4"
+    $|    method="$7"
+    $|    case "$method" in
+    $|      process)
+    $|        if [ "$handle" = "block:exited" ]; then
+    $|          echo '{"last_exit":{"exit_code":0}}'
+    $|        else
+    $|          echo '{"last_exit":null,"child":{"pid":1,"name":"claude","cwd":"/tmp"}}'
+    $|        fi
+    $|        ;;
+    $|      program_status)
+    $|        case "$handle" in
+    $|          block:stable) echo '{"records":[]}' ;;
+    $|          block:timeout) echo '{"records":[{"state":"working"}]}' ;;
+    $|          block:queued) echo '{"records":[{"state":"idle"}]}' ;;
+    $|          *) echo '{"records":[]}' ;;
+    $|        esac
+    $|        ;;
+    $|      format)
+    $|        if [ "$handle" = "block:timeout" ]; then
+    $|          n=$(cat "\{tick_file}" 2>/dev/null || echo 0)
+    $|          n=$((n + 1))
+    $|          echo "$n" > "\{tick_file}"
+    $|          printf '{"content":"tick-%s"}\{"\\n"}' "$n"
+    $|        else
+    $|          echo '{"content":"prompt> "}'
+    $|        fi
+    $|        ;;
+    $|      modes)
+    $|        echo '{"modes":[{"name":"bracketed_paste","number":2004,"set":false}]}'
+    $|        ;;
+    $|      *)
+    $|        echo "unexpected method: $method" >&2
+    $|        exit 1
+    $|        ;;
+    $|    esac
+    $|    ;;
+    $|  "send "*)
+    $|    if [ "$#" -eq 5 ]; then
+    $|      payload=$(cat)
+    $|      echo "STDIN:$payload" >> "\{events_log}"
+    $|    else
+    $|      echo "RAW:$6" >> "\{events_log}"
+    $|    fi
+    $|    exit 0
+    $|    ;;
+    $|  "send-key "*)
+    $|    echo "KEY:$6" >> "\{events_log}"
+    $|    exit 0
+    $|    ;;
+    $|  *)
+    $|    echo "unexpected: $*" >&2
+    $|    exit 1
+    $|    ;;
+    $|esac
+    $|
+  @fs.write_text(script, body, create_mode=CreateOrTruncate, permission=0o755)
+  let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
+
+  // Run the sleeping cases concurrently so the whole test finishes in ~1.1s.
+  @async.with_task_group(group => {
+    let t_stable = group.spawn(async fn() {
+      run(
+        ["terminal", "ready", "--handle", "block:stable", "--timeout", "5"],
+        exe~,
+        extra_env=env,
+      )
+    })
+    let t_exited = group.spawn(async fn() {
+      run(
+        ["terminal", "ready", "--handle", "block:exited", "--timeout", "5"],
+        exe~,
+        extra_env=env,
+      )
+    })
+    let t_timeout = group.spawn(async fn() {
+      run(
+        ["terminal", "ready", "--handle", "block:timeout", "--timeout", "1"],
+        exe~,
+        extra_env=env,
+      )
+    })
+    let t_queued = group.spawn(async fn() {
+      run(
+        [
+          "terminal", "deliver", "--handle", "block:queued", "--interrupt", "C-c",
+          "--text", "hello",
+        ],
+        exe~,
+        extra_env=env,
+      )
+    })
+
+    let (cs, os, es) = t_stable.wait()
+    assert_eq((cs, es), (0, ""))
+    assert_eq(@json.parse(os), { "ok": true })
+
+    let (ce, oe, ee) = t_exited.wait()
+    let emsg = assert_backend_refused(ce, oe, ee)
+    assert_true(emsg.contains("exited while waiting"))
+
+    let (ct, ot, et) = t_timeout.wait()
+    let tmsg = assert_backend_refused(ct, ot, et)
+    assert_true(tmsg.contains("timed out"))
+
+    let (cq, oq, eq) = t_queued.wait()
+    assert_eq((cq, eq), (0, ""))
+    assert_eq(@json.parse(oq), { "delivery": "queued" })
+  })
+
+  assert_eq(@fs.read_text(events_log), "RAW:C-c\nSTDIN:hello\nKEY:enter\n")
+
+  @fs.remove(dir, recursive=true, allow_missing=true)
+}
+
+///|
+async test "terminal run retries format on too_large and closes block when mark_run_block fails" {
+  let exe = binary()
+  let dir = "/tmp/factorium-rex-run-err-\{@async.now()}"
+  let wt_root = "\{dir}/worktrees"
+  let wt_root_bad = "\{dir}/worktrees-bad"
+  @fs.mkdir(wt_root, recursive=true, allow_existing=true)
+  @fs.mkdir(wt_root_bad, recursive=true, allow_existing=true)
+  let close_log = "\{dir}/closed.log"
+  let fmt_log = "\{dir}/fmt.log"
+  let proc_log = "\{dir}/proc.log"
+  let script = "\{dir}/fake-rex-run-err.sh"
+  let body =
+    $|#!/bin/sh
+    $|if [ "$1" = "-S" ]; then shift 2; fi
+    $|case "$1 $2" in
+    $|  "ls --json")
+    $|    echo '{"sessions":[{"session_id":"session:1","label":"factorium"}]}'
+    $|    ;;
+    $|  "session inspect")
+    $|    echo '{"session_id":"session:1","label":"factorium","windows":[]}'
+    $|    ;;
+    $|  "window new")
+    $|    wlabel="$5"
+    $|    printf '{"window_id":"w:%s","block_id":"block:%s"}\{"\\n"}' "$wlabel" "$wlabel"
+    $|    ;;
+    $|  "block rename")
+    $|    exit 0
+    $|    ;;
+    $|  "block call")
+    $|    handle="$4"
+    $|    method="$7"
+    $|    payload="$8"
+    $|    case "$method" in
+    $|      process)
+    $|        echo "$handle" >> "\{proc_log}"
+    $|        echo '{"last_exit":{"exit_code":0}}'
+    $|        ;;
+    $|      format)
+    $|        echo "$payload" >> "\{fmt_log}"
+    $|        case "$payload" in
+    $|          *'"max_bytes":983040'*)
+    $|            printf '%s\{"\\n"}' '{"content":"capped-out\{"\\n"}"}'
+    $|            ;;
+    $|          *)
+    $|            echo "Error: too_large" >&2
+    $|            exit 1
+    $|            ;;
+    $|        esac
+    $|        ;;
+    $|      *)
+    $|        echo "unexpected method: $method" >&2
+    $|        exit 1
+    $|        ;;
+    $|    esac
+    $|    ;;
+    $|  "block close")
+    $|    echo "$4" >> "\{close_log}"
+    $|    exit 0
+    $|    ;;
+    $|  *)
+    $|    echo "unexpected: $*" >&2
+    $|    exit 1
+    $|    ;;
+    $|esac
+    $|
+  @fs.write_text(script, body, create_mode=CreateOrTruncate, permission=0o755)
+
+  // 1. `capture_run_output` retries `format` with `max_bytes=983040` on `too_large`.
+  let (c1, o1, e1) = run(
+    [
+      "terminal", "run", "--dir", dir, "--title", "big", "--command", "true", "--group",
+      "factorium:big",
+    ],
+    exe~,
+    extra_env={
+      "FACTORIUM_REX_BIN": script,
+      "FACTORIUM_REX_WORKTREES": wt_root,
+    },
+  )
+  assert_eq((c1, e1), (0, ""))
+  assert_eq(@json.parse(o1), {
+    "exit_code": 0,
+    "timed_out": false,
+    "output": "capped-out\n",
+  })
+  let fmt_calls = @fs.read_text(fmt_log)
+    .trim()
+    .split("\n")
+    .map(v => v.to_owned())
+    .to_array()
+  assert_eq(fmt_calls.length(), 2)
+  assert_false(fmt_calls[0].contains("max_bytes"))
+  assert_true(fmt_calls[1].contains("\"max_bytes\":983040"))
+  assert_eq(@fs.read_text(close_log), "block:big\n")
+
+  // 2. When `.runs` cannot be written (regular file), `terminal run` closes the block
+  // and returns a `backend` refusal without entering the polling loop.
+  @fs.remove(close_log, allow_missing=true)
+  @fs.remove(proc_log, allow_missing=true)
+  @fs.write_text(
+    "\{wt_root_bad}/.runs",
+    "not-a-dir",
+    create_mode=CreateOrTruncate,
+  )
+  let (c2, o2, e2) = run(
+    [
+      "terminal", "run", "--dir", dir, "--title", "nomark", "--command", "true",
+      "--group", "factorium:nomark",
+    ],
+    exe~,
+    extra_env={
+      "FACTORIUM_REX_BIN": script,
+      "FACTORIUM_REX_WORKTREES": wt_root_bad,
+    },
+  )
+  let _ = assert_backend_refused(c2, o2, e2)
+  assert_eq(@fs.read_text(close_log), "block:nomark\n")
+  assert_false(@fs.exists(proc_log))
+
+  @fs.remove(dir, recursive=true, allow_missing=true)
+}
+
+///|
 async test "terminal --help documents one session, window per group, and split per terminal" {
   let (code, out, err) = run(["terminal", "--help"])
   assert_eq((code, err), (0, ""))
