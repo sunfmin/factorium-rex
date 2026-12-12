@@ -6,3 +6,133 @@
 sources = ["docs/adr/*.md"]
 # moon test -v prints `[module] test <file>:<line> ("<name>") ok` for each test.
 tests = ". scripts/moon-path && moon test --target native -v 2>&1 | sed -n 's/.*(\"\\(.*\\)\") ok$/\\1/p'"
+
+[[promise]]
+name = "json-stdout-and-exit-codes"
+says = "Every operational command prints a single untagged JSON object on stdout and derives its exit code from `Answer::exit_code`: 0 on success, 2 on a `usage` refusal, and 1 on a `backend` refusal."
+source = "docs/adr/0001-backend-cli-json-and-exit-code-contract.md:9"
+check = [
+  "test exit codes and helpers",
+  "test doctor answers empty findings when git and rex run, exit 0",
+  "test worktree and terminal commands round-trip against real git and fake rex",
+  "test a command there is not is refused: usage, exit 2",
+]
+
+[[promise]]
+name = "exit-code-bound"
+says = "`ExitCode::new` requires codes in `0..=125` (checked by `moon prove`), so backend exit codes never collide with shell or signal codes (`126+`)."
+source = "docs/adr/0001-backend-cli-json-and-exit-code-contract.md:13"
+check = [
+  "test exit codes and helpers",
+  "test TerminalRan answer round-trips JSON and exits 0",
+]
+
+[[promise]]
+name = "answer-json-round-trip"
+says = "Every `Answer` variant serializes as a flat JSON object without a type tag, round-trips through `FromJson`, and rejects malformed objects or unknown refusal codes."
+source = "docs/adr/0001-backend-cli-json-and-exit-code-contract.md:15"
+check = [
+  "test Answer wire JSON round-trips all variants and rejects malformed payloads",
+  "test TerminalRan answer round-trips JSON and exits 0",
+]
+
+[[promise]]
+name = "help-and-version-non-json"
+says = "Only `--help`, `help`, and `--version` write non-JSON text on stdout, exiting 0."
+source = "docs/adr/0001-backend-cli-json-and-exit-code-contract.md:17"
+check = [
+  "test --help answers the manual's index",
+  "test --version names the binary and its stamped version",
+  "test the manual is whole",
+]
+
+[[promise]]
+name = "single-factorium-session"
+says = "`factorium-rex` manages at most one Rex session per host, labelled `factorium`."
+source = "docs/adr/0002-one-rex-session-window-per-group-split-per-terminal.md:9"
+check = [
+  "test one factorium session, window per group, watch window, and alternating largest-block splits",
+  "test terminal --help documents one session, window per group, and split per terminal",
+]
+
+[[promise]]
+name = "group-window-and-split-layout"
+says = "Every `--group` maps to one window inside `factorium`: `factorium:<name>` selects window `<name>`, while `factorium`, empty, or omitted selects `watch`."
+source = "docs/adr/0002-one-rex-session-window-per-group-split-per-terminal.md:11"
+check = [
+  "test exit codes and helpers",
+  "test plan_window_split, session_block_ids, and run marker codec",
+  "test one factorium session, window per group, watch window, and alternating largest-block splits",
+]
+
+[[promise]]
+name = "terminal-record-ownership"
+says = "`terminal list` and `worktree clear` act only on those records, drop dead records whose block is no longer in Rex, ignore user-opened blocks, and never delete the `factorium` session."
+source = "docs/adr/0002-one-rex-session-window-per-group-split-per-terminal.md:13"
+check = [
+  "test terminal list ignores user blocks, drops dead records, and sweeps stale runs without killing sessions",
+]
+
+[[promise]]
+name = "transient-run-block-tracking"
+says = "Transient `terminal run` blocks always open with `--keep-open`, emit OSC 7501 `working` via `run_shell_wrapper`, record their block handle and owning PID in `.runs/*`, and stay excluded from `terminal list`."
+source = "docs/adr/0002-one-rex-session-window-per-group-split-per-terminal.md:15"
+check = [
+  "test is_not_found_error and run_shell_wrapper",
+  "test plan_window_split, session_block_ids, and run marker codec",
+  "test terminal run handles exit codes, tab close, timeout, and terminal list exclusion",
+]
+
+[[promise]]
+name = "transient-run-signal-and-stale-cleanup"
+says = "Every `terminal run` closes its block and removes its `.runs/*` marker on exit, timeout, `SIGTERM`, `SIGINT`, or `SIGHUP`, and both `terminal list` and `terminal run` sweep stale `.runs/*` markers whose PID is missing or no longer alive."
+source = "docs/adr/0002-one-rex-session-window-per-group-split-per-terminal.md:17"
+check = [
+  "test process_state parses running, normal exit, and signal exit",
+  "test terminal run handles exit codes, tab close, timeout, and terminal list exclusion",
+  "test terminal run closes block and removes marker on SIGTERM, SIGINT, SIGHUP",
+  "test terminal list ignores user blocks, drops dead records, and sweeps stale runs without killing sessions",
+]
+
+[[promise]]
+name = "utf8-safe-stdin-chunking"
+says = "`terminal send` and `terminal deliver` stream payloads to `rex send` over stdin in UTF-8-safe chunks of at most 500 bytes (minimum 10 bytes), keeping multibyte characters and escape markers intact across chunks so two coalesced writes stay under the 1022-byte PTY buffer."
+source = "docs/adr/0003-atomic-utf8-terminal-delivery.md:9"
+check = [
+  "test prepare_send_chunks brackets, sanitizes, and chunks UTF-8 safely",
+  "test terminal deliver and send preserve >2KB UTF-8 payloads atomically before Enter",
+]
+why = "Chunk splitting is pure and stdin chunk writes run sequentially in one process with no concurrent interleaving."
+why_forever = true
+
+[[promise]]
+name = "bracketed-paste-and-sanitization"
+says = "When mode 2004 is enabled, every payload strips embedded `\\x1b[201~` sequences and wraps the text in `\\x1b[200~` and `\\x1b[201~`; when mode 2004 is unset or the query fails, it sends unbracketed chunks."
+source = "docs/adr/0003-atomic-utf8-terminal-delivery.md:11"
+check = [
+  "test bracketed_paste_enabled reads mode 2004 from Rex modes JSON",
+  "test prepare_send_chunks brackets, sanitizes, and chunks UTF-8 safely",
+  "test terminal deliver and send preserve >2KB UTF-8 payloads atomically before Enter",
+]
+
+[[promise]]
+name = "pause-before-enter"
+says = "After writing all chunks, `terminal send` and `terminal deliver` always pause briefly (80 ms) before sending `rex send-key enter` so the TUI ingests the complete paste first."
+source = "docs/adr/0003-atomic-utf8-terminal-delivery.md:13"
+check = [
+  "test terminal deliver and send preserve >2KB UTF-8 payloads atomically before Enter",
+]
+why = "send_text_and_enter runs sequentially in one process: chunk loop, 80 ms sleep, then send-key enter, with no concurrent interleaving."
+why_forever = true
+
+[[promise]]
+name = "deliver-osc7501-status"
+says = "After Enter, `factorium-rex` polls OSC 7501 `program_status` (preferring the root record): observing `working` within 1000 ms returns `\"submitted\"`, and otherwise it returns `\"queued\"` for `factorium` to verify through the harness session file."
+source = "docs/adr/0003-atomic-utf8-terminal-delivery.md:15"
+check = [
+  "test program_status_state reads root OSC 7501 state",
+  "test worktree and terminal commands round-trip against real git and fake rex",
+  "test terminal deliver and send preserve >2KB UTF-8 payloads atomically before Enter",
+]
+why = "Each terminal deliver invocation runs sequentially in one process (interrupt, chunked send, pause, Enter, status poll) with no concurrent interleaving."
+why_forever = true
