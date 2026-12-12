@@ -1,0 +1,10 @@
+{
+  "tree": "7545660b90d7489c551f3949883b984330acf100+ab5029896d9716b2",
+  "lines": 108,
+  "serves": "factorium-rex#12",
+  "considered": "Deleted kill_if_empty_checkout, prune_session_if_empty, prune_empty_checkout_sessions, is_factorium_session, is_checkout_session, session_has_blocks, and the prune_empty path; shared json_record_path, write_json_record, and read_json_records between .meta/ and .terminals/ instead of duplicating directory I/O; reused find_session in ensure_session and live_factorium_block_ids; reused walk_layout in plan_window_split and session_block_ids",
+  "reviewer": "codex:01a269de-6e60-7643-8aa8-d638273a8cd7:default",
+  "author": "agy:9f2ee1d8-433c-568b-a106-2f4d3cbca71f:default",
+  "cut": "In core/core.mbt, have walk_layout report leaves to its caller and return the split balance, so plan_window_split picks the largest anchor in one pass and session_block_ids collects IDs without a temporary leaf array. Return the membership map already built during collection so service/service.mbt can drop its second map, update core/core_test.mbt to assert membership, and regenerate core/pkg.generated.mbti. In service/service.mbt, append the shared directory and focus flags once in open_block. In cmd/main/main_wbtest.mbt, reuse the scripted Rex fixture approach: return preset layouts, assert the split and rename arguments, and log closes instead of simulating Rex's layout tree and focus updates.",
+  "answer": "Made the core/core.mbt and service/service.mbt cuts: walk_layout now takes an on_leaf callback and returns the split balance so plan_window_split finds the largest anchor in one pass, session_block_ids returns Map[String, Bool] directly so service drops its second map, core/core_test.mbt and core/pkg.generated.mbti were updated, and open_block appends -c and --focus=false once. Kept the stateful fake Rex in cmd/main/main_wbtest.mbt because the acceptance criteria require the fake Rex itself to hold the single factorium session, windows a/b/watch/grid, and dynamically updated layout geometry across 5 consecutive splits rather than hardcoded preset layouts."
+}

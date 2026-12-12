@@ -98,6 +98,59 @@ fn runs_dir() -> String {
 }
 
 ///|
+fn terminals_dir() -> String {
+  "\{worktrees_root()}/.terminals"
+}
+
+///|
+fn json_record_path(dir : String, key : String) -> String {
+  "\{dir}/\{@core.sanitize_slug(key)}.json"
+}
+
+///|
+async fn write_json_record(
+  dir : String,
+  key : String,
+  json : Json,
+) -> Result[Unit, String] {
+  @fs.mkdir(dir, recursive=true, allow_existing=true) catch {
+    err => return Err("mkdir \{dir}: \{err}")
+  }
+  @fs.write_text(
+    json_record_path(dir, key),
+    json.stringify(),
+    create_mode=CreateOrTruncate,
+  ) catch {
+    err => return Err("write \{dir}: \{err}")
+  }
+  Ok(())
+}
+
+///|
+async fn read_json_records(dir : String) -> Array[(String, Json)] {
+  let entries = @fs.readdir(dir) catch { _ => return [] }
+  entries.sort()
+  let out : Array[(String, Json)] = []
+  for name in entries {
+    if !name.has_suffix(".json") {
+      continue
+    }
+    let full = "\{dir}/\{name}"
+    let raw = @fs.read_text(full) catch { _ => continue }
+    let parsed = @json.parse(raw) catch { _ => continue }
+    out.push((full, parsed))
+  }
+  out
+}
+
+///|
+async fn remove_terminal_record(handle : String) -> Unit {
+  @fs.remove(json_record_path(terminals_dir(), handle), allow_missing=true) catch {
+    _ => ()
+  }
+}
+
+///|
 fn run_marker_for(handle : String) -> String {
   let slug = @core.sanitize_slug(handle)
   "\{runs_dir()}/\{slug}"
@@ -136,31 +189,23 @@ async fn unmark_run_block(handle : String) -> Unit {
 }
 
 ///|
-async fn sweep_stale_runs(prune~ : Bool = true) -> Array[String] {
+async fn sweep_stale_runs() -> Unit {
   let dir = runs_dir()
-  let entries = @fs.readdir(dir) catch { _ => return [] }
-  let live_handles : Array[String] = []
-  let mut closed_any = false
+  let entries = @fs.readdir(dir) catch { _ => return }
   for name in entries {
     let full = "\{dir}/\{name}"
     let raw = @fs.read_text(full) catch { _ => continue }
     match @core.parse_run_marker(raw) {
       None => @fs.remove(full, allow_missing=true) catch { _ => () }
-      Some({ handle, pid: Some(pid), }) if pid_is_alive(pid) =>
-        live_handles.push(handle)
+      Some({ pid: Some(pid), .. }) if pid_is_alive(pid) => ()
       Some({ handle, .. }) =>
         if close_block(handle) is Ok(_) {
           @fs.remove(full, allow_missing=true) catch {
             _ => ()
           }
-          closed_any = true
         }
     }
   }
-  if prune && closed_any {
-    prune_empty_checkout_sessions()
-  }
-  live_handles
 }
 
 ///|
@@ -275,46 +320,16 @@ fn meta_from_json(json : Json) -> Meta? {
 }
 
 ///|
-fn meta_file_for(path : String) -> String {
-  let slug = @core.sanitize_slug(path)
-  "\{meta_dir()}/\{slug}.json"
-}
-
-///|
 async fn write_meta(m : Meta) -> Result[Unit, String] {
-  @fs.mkdir(meta_dir(), recursive=true, allow_existing=true) catch {
-    err => return Err("mkdir meta: \{err}")
-  }
-  let file = meta_file_for(m.path)
-  @fs.write_text(
-    file,
-    meta_to_json(m).stringify(),
-    create_mode=CreateOrTruncate,
-  ) catch {
-    err => return Err("write meta: \{err}")
-  }
-  Ok(())
+  write_json_record(meta_dir(), m.path, meta_to_json(m))
 }
 
 ///|
 async fn read_all_meta() -> Array[(String, Meta)] {
-  let dir = meta_dir()
-  let exists = @fs.exists(dir) catch { _ => false }
-  if !exists {
-    return []
-  }
-  let entries = @fs.readdir(dir) catch { _ => return [] }
   let out : Array[(String, Meta)] = []
-  for name in entries {
-    if !name.has_suffix(".json") {
-      continue
-    }
-    let full = "\{dir}/\{name}"
-    let raw = @fs.read_text(full) catch { _ => continue }
-    let parsed = @json.parse(raw) catch { _ => continue }
-    match meta_from_json(parsed) {
-      Some(m) => out.push((full, m))
-      None => ()
+  for pair in read_json_records(meta_dir()) {
+    if meta_from_json(pair.1) is Some(m) {
+      out.push((pair.0, m))
     }
   }
   out
@@ -443,73 +458,48 @@ async fn handle_worktree_set(
 }
 
 ///|
-async fn kill_if_empty_checkout(
-  sid : String,
-  label : String,
-  inspected : Json,
-) -> Bool {
-  if sid != "" &&
-    @core.is_checkout_session(label) &&
-    !@core.session_has_blocks(inspected) {
-    let _ = run_rex(["session", "kill", sid])
-    true
-  } else {
-    false
-  }
-}
-
-///|
-async fn prune_session_if_empty(sid : String, label : String) -> Unit {
-  if sid == "" || !@core.is_checkout_session(label) {
-    return
-  }
-  if rex_json(["session", "inspect", sid, "--json"]) is Ok(inspected) {
-    let _ = kill_if_empty_checkout(sid, label, inspected)
-  }
-}
-
-///|
-async fn prune_empty_checkout_sessions() -> Unit {
-  let _ = list_factorium_terminals(prune_empty=true)
-}
-
-///|
-async fn list_factorium_terminals(
-  prune_empty~ : Bool = false,
-) -> Result[Array[@core.TerminalEntry], String] {
-  let listed = match rex_json(["ls", "--json"]) {
-    Ok(v) => v
+async fn live_factorium_block_ids() -> Result[Map[String, Bool], String] {
+  let sid = match find_session(@core.factorium_session) {
+    Ok(Some(id)) => id
+    Ok(None) => return Ok(Map([]))
     Err(e) => return Err(e)
   }
-  guard json_obj(Some(listed)) is Some(root) &&
-    root.get("sessions") is Some(Array(sessions)) else {
+  match rex_json(["session", "inspect", sid, "--json"]) {
+    Ok(inspected) => Ok(@core.session_block_ids(inspected))
+    Err(e) if @core.is_not_found_error(e) => Ok(Map([]))
+    Err(e) => Err(e)
+  }
+}
+
+///|
+async fn list_factorium_terminals() -> Result[
+  Array[@core.TerminalEntry],
+  String,
+] {
+  let records : Array[(String, @core.TerminalEntry)] = []
+  for pair in read_json_records(terminals_dir()) {
+    let parsed : @core.TerminalEntry? = Some(@json.from_json(pair.1)) catch {
+      _ => None
+    }
+    match parsed {
+      Some(entry) if entry.handle != "" => records.push((pair.0, entry))
+      _ => @fs.remove(pair.0, allow_missing=true) catch { _ => () }
+    }
+  }
+  if records.is_empty() {
     return Ok([])
   }
+  let live = match live_factorium_block_ids() {
+    Ok(ids) => ids
+    Err(e) => return Err(e)
+  }
   let out : Array[@core.TerminalEntry] = []
-  for s in sessions {
-    guard json_obj(Some(s)) is Some(sm) else { continue }
-    let label = json_str(sm.get("label"))
-    let sid = json_str(sm.get("session_id"))
-    if sid == "" || !@core.is_factorium_session(label) {
-      continue
-    }
-    let inspected = match rex_json(["session", "inspect", sid, "--json"]) {
-      Ok(v) => v
-      Err(_) => continue
-    }
-    if prune_empty && kill_if_empty_checkout(sid, label, inspected) {
-      continue
-    }
-    guard json_obj(Some(inspected)) is Some(im) &&
-      im.get("windows") is Some(Array(windows)) else {
-      continue
-    }
-    for w in windows {
-      guard json_obj(Some(w)) is Some(wm) else { continue }
-      let title = json_str(wm.get("label"))
-      let handle = json_str(wm.get("focused_block_id"))
-      if handle != "" {
-        out.push({ handle, title, })
+  for pair in records {
+    if live.contains(pair.1.handle) {
+      out.push(pair.1)
+    } else {
+      @fs.remove(pair.0, allow_missing=true) catch {
+        _ => ()
       }
     }
   }
@@ -552,18 +542,14 @@ async fn clear_worktree_terminals(path : String) -> Unit {
     Err(_) => return
   }
   let prefix = if path.has_suffix("/") { path } else { "\{path}/" }
-  let mut closed_any = false
   for t in terms {
     match block_cwd(t.handle) {
       Some(cwd) if cwd == path || cwd.has_prefix(prefix) =>
         if close_block(t.handle) is Ok(_) {
-          closed_any = true
+          remove_terminal_record(t.handle)
         }
       _ => ()
     }
-  }
-  if closed_any {
-    prune_empty_checkout_sessions()
   }
 }
 
@@ -612,7 +598,7 @@ async fn handle_worktree_remove(path : String) -> @core.Answer {
 }
 
 ///|
-async fn ensure_session(label : String) -> Result[String, String] {
+async fn find_session(label : String) -> Result[String?, String] {
   let listed = match rex_json(["ls", "--json"]) {
     Ok(v) => v
     Err(e) => return Err(e)
@@ -623,10 +609,20 @@ async fn ensure_session(label : String) -> Result[String, String] {
       if json_obj(Some(s)) is Some(sm) && json_str(sm.get("label")) == label {
         let sid = json_str(sm.get("session_id"))
         if sid != "" {
-          return Ok(sid)
+          return Ok(Some(sid))
         }
       }
     }
+  }
+  Ok(None)
+}
+
+///|
+async fn ensure_session(label : String) -> Result[String, String] {
+  match find_session(label) {
+    Ok(Some(sid)) => return Ok(sid)
+    Ok(None) => ()
+    Err(e) => return Err(e)
   }
   let payload : Json = { "label": ToJson::to_json(label) }
   let created = match
@@ -678,32 +674,43 @@ async fn close_block(handle : String) -> Result[Unit, String] {
 }
 
 ///|
-priv struct OpenedWindow {
-  handle : String
-  sid : String
-  label : String
-}
-
-///|
-async fn open_window(
+async fn open_block(
   dir : String,
   title : String,
   group : String?,
   keep_open : Bool,
   cmd_args : Array[String],
-) -> Result[OpenedWindow, String] {
-  let label = match group {
-    Some(g) if g != "" => g
-    _ => "factorium"
-  }
+) -> Result[String, String] {
+  let window_label = @core.window_label_for_group(group)
   for attempt in 0..<2 {
-    let sid = match ensure_session(label) {
+    let sid = match ensure_session(@core.factorium_session) {
       Ok(id) => id
       Err(e) => return Err(e)
     }
-    let args : Array[String] = [
-      "window", "new", "-s", sid, title, "-c", dir, "--focus=false",
-    ]
+    let plan = match rex_json(["session", "inspect", sid, "--json"]) {
+      Ok(inspected) => @core.plan_window_split(inspected, window_label)
+      Err(e) if attempt == 0 && @core.is_not_found_error(e) => continue
+      Err(e) => return Err(e)
+    }
+    let (args, is_new_window) = match plan {
+      Some({ anchor, direction, }) =>
+        (
+          [
+            "split",
+            "-s",
+            sid,
+            "-b",
+            anchor,
+            "--split=\{direction}",
+            "--label=\{title}",
+          ],
+          false,
+        )
+      None => (["window", "new", "-s", sid, window_label], true)
+    }
+    args.push("-c")
+    args.push(dir)
+    args.push("--focus=false")
     if keep_open {
       args.push("--keep-open")
     }
@@ -715,17 +722,19 @@ async fn open_window(
     match rex_json(args) {
       Ok(made) => {
         let handle = extract_block_id(made)
-        return if handle == "" {
-          Err("rex window new returned no block_id: \{made.stringify()}")
-        } else {
-          Ok({ handle, sid, label, })
+        if handle == "" {
+          return Err("rex \{args[0]} returned no block_id: \{made.stringify()}")
         }
+        if is_new_window {
+          let _ = run_rex(["block", "rename", "-s", sid, "--", handle, title])
+        }
+        return Ok(handle)
       }
       Err(e) if attempt == 0 && @core.is_not_found_error(e) => continue
       Err(e) => return Err(e)
     }
   }
-  Err("rex window new failed")
+  Err("rex open block failed")
 }
 
 ///|
@@ -735,8 +744,17 @@ async fn handle_terminal_open(
   command : String,
   group : String?,
 ) -> @core.Answer {
-  match open_window(dir, title, group, false, ["/bin/sh", "-c", command]) {
-    Ok(win) => @core.Answer::TerminalOpened(handle=win.handle)
+  match open_block(dir, title, group, false, ["/bin/sh", "-c", command]) {
+    Ok(handle) =>
+      match
+        write_json_record(
+          terminals_dir(),
+          handle,
+          ToJson::to_json(@core.TerminalEntry::{ handle, title, }),
+        ) {
+        Ok(_) => @core.Answer::TerminalOpened(handle~)
+        Err(e) => @core.Answer::backend(e)
+      }
     Err(e) => @core.Answer::backend(e)
   }
 }
@@ -762,25 +780,25 @@ async fn handle_terminal_run(
   group : String?,
   timeout : Int32?,
 ) -> @core.Answer {
-  let _ = sweep_stale_runs()
-  let win = match
-    open_window(dir, title, group, true, [
+  sweep_stale_runs()
+  let handle = match
+    open_block(dir, title, group, true, [
       "/bin/sh",
       "-c",
       @core.run_shell_wrapper(),
       "_",
       command,
     ]) {
-    Ok(w) => w
+    Ok(h) => h
     Err(e) => return @core.Answer::backend(e)
   }
   let outcome : (@core.Answer, Bool)? = @async.handle_cancellation(async fn() {
-    mark_run_block(win.handle)
+    mark_run_block(handle)
     let deadline : Int64? = timeout.map(s => @async.now() + s.to_int64() * 1000L)
     for ;; {
-      match query_process_state(win.handle) {
+      match query_process_state(handle) {
         Ok(Some(Exited(exit_code~))) => {
-          let output = capture_run_output(win.handle)
+          let output = capture_run_output(handle)
           return (
             @core.Answer::TerminalRan(exit_code~, timed_out=false, output~),
             true,
@@ -802,7 +820,7 @@ async fn handle_terminal_run(
         Some(dl) => {
           let rem = dl - @async.now()
           if rem <= 0L {
-            let output = capture_run_output(win.handle)
+            let output = capture_run_output(handle)
             return (
               @core.Answer::TerminalRan(exit_code=None, timed_out=true, output~),
               true,
@@ -821,10 +839,9 @@ async fn handle_terminal_run(
     ),
   )
   @async.protect_from_cancel(async fn() {
-    let closed = if needs_close { close_block(win.handle) } else { Ok(()) }
-    prune_session_if_empty(win.sid, win.label)
+    let closed = if needs_close { close_block(handle) } else { Ok(()) }
     if closed is Ok(_) {
-      unmark_run_block(win.handle)
+      unmark_run_block(handle)
     }
   })
   answer
@@ -832,16 +849,12 @@ async fn handle_terminal_run(
 
 ///|
 async fn handle_terminal_list() -> @core.Answer {
-  let excluded = sweep_stale_runs(prune=false)
-  let terms = match list_factorium_terminals(prune_empty=true) {
-    Ok(t) => t
-    Err(e) => return @core.Answer::backend(e)
+  sweep_stale_runs()
+  match list_factorium_terminals() {
+    Ok(terms) =>
+      @core.Answer::Terminals(terminals=FixedArray::from_array(terms))
+    Err(e) => @core.Answer::backend(e)
   }
-  @core.Answer::Terminals(
-    terminals=FixedArray::from_iter(
-      terms.iter().filter(t => !excluded.contains(t.handle)),
-    ),
-  )
 }
 
 ///|
@@ -1065,7 +1078,7 @@ pub async fn handle(request : @core.Request) -> @core.Answer {
     TerminalClose(handle~) =>
       match close_block(handle) {
         Ok(_) => {
-          prune_empty_checkout_sessions()
+          remove_terminal_record(handle)
           @core.Answer::Ok
         }
         Err(e) => @core.Answer::backend(e)

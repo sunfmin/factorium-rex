@@ -6,42 +6,95 @@ test "exit codes and helpers" {
   assert_eq(@core.sanitize_slug("web#42 / landing"), "web-42-landing")
   assert_eq(@core.basename("/Users/me/src/web/"), "web")
   assert_eq(@core.tail_lines("a\nb\nc\n", 2), ["b", "c"])
-  assert_true(@core.is_factorium_session("factorium"))
-  assert_true(@core.is_factorium_session("factorium:web"))
-  assert_false(@core.is_factorium_session("Onboarding"))
-  assert_false(@core.is_checkout_session("factorium"))
-  assert_false(@core.is_checkout_session("factorium:"))
-  assert_true(@core.is_checkout_session("factorium:web"))
-  assert_true(@core.is_checkout_session("factorium:factorium"))
-  assert_false(@core.is_checkout_session("Onboarding"))
+  assert_eq(@core.window_label_for_group(None), "watch")
+  assert_eq(@core.window_label_for_group(Some("")), "watch")
+  assert_eq(@core.window_label_for_group(Some("factorium")), "watch")
+  assert_eq(@core.window_label_for_group(Some("factorium:")), "watch")
+  assert_eq(@core.window_label_for_group(Some("factorium:web")), "web")
+  assert_eq(
+    @core.window_label_for_group(Some("factorium:factorium")),
+    "factorium",
+  )
+  assert_eq(@core.window_label_for_group(Some("custom")), "custom")
 }
 
 ///|
-test "session_has_blocks and run marker codec" {
-  assert_false(@core.session_has_blocks({ "session_id": "s1" }))
-  assert_false(
-    @core.session_has_blocks({ "session_id": "s1", "windows": Json::null() }),
+test "plan_window_split, session_block_ids, and run marker codec" {
+  // Missing window returns None.
+  assert_eq(@core.plan_window_split({ "windows": [] }, "a"), None)
+  // Single block -> split right on that block.
+  let one : Json = {
+    "windows": [
+      {
+        "label": "a",
+        "layers": [
+          {
+            "kind": "tiled",
+            "layout": { "rect": [0, 0, 1, 1], "block_id": "b1" },
+          },
+        ],
+      },
+    ],
+  }
+  assert_eq(
+    @core.plan_window_split(one, "a"),
+    Some({ anchor: "b1", direction: "right", }),
   )
-  assert_false(@core.session_has_blocks({ "session_id": "s1", "windows": [] }))
-  assert_true(
-    @core.session_has_blocks({ "windows": [{ "focused_block_id": "block:1" }] }),
+  // Three blocks where b2 is largest (0.5) and h=1, v=1 -> split b2 right.
+  let three : Json = {
+    "windows": [
+      {
+        "label": "a",
+        "layers": [
+          {
+            "kind": "tiled",
+            "layout": {
+              "rect": [0, 0, 1, 1],
+              "split": {
+                "direction": "horizontal",
+                "ratio": 0.5,
+                "before": {
+                  "rect": [0, 0, 0.5, 1],
+                  "split": {
+                    "direction": "vertical",
+                    "ratio": 0.5,
+                    "before": { "rect": [0, 0, 0.5, 0.5], "block_id": "b1" },
+                    "after": { "rect": [0, 0.5, 0.5, 0.5], "block_id": "b3" },
+                  },
+                },
+                "after": { "rect": [0.5, 0, 0.5, 1], "block_id": "b2" },
+              },
+            },
+            "blocks": [
+              { "block_id": "b1" },
+              { "block_id": "b2" },
+              { "block_id": "b3" },
+            ],
+          },
+        ],
+      },
+    ],
+  }
+  assert_eq(
+    @core.plan_window_split(three, "a"),
+    Some({ anchor: "b2", direction: "right", }),
   )
-  assert_true(
-    @core.session_has_blocks({
-      "windows": [{ "layers": [{ "blocks": [{ "block_id": "block:1" }] }] }],
-    }),
+  let ids = @core.session_block_ids(three)
+  assert_eq(ids.length(), 3)
+  assert_true(ids.contains("b1") && ids.contains("b2") && ids.contains("b3"))
+  // Window with only focused_block_id falls back cleanly; empty window returns None.
+  assert_eq(
+    @core.plan_window_split(
+      { "windows": [{ "label": "w", "focused_block_id": "b9" }] },
+      "w",
+    ),
+    Some({ anchor: "b9", direction: "right", }),
   )
-  assert_false(
-    @core.session_has_blocks({
-      "windows": [
-        Json::null(),
-        { "focused_block_id": "" },
-        { "focused_block_id": "", "layers": [{ "blocks": [] }] },
-      ],
-    }),
+  assert_eq(
+    @core.plan_window_split({ "windows": [{ "label": "empty" }] }, "empty"),
+    None,
   )
-  assert_true(@core.session_has_blocks(Json::null()))
-  assert_true(@core.session_has_blocks({ "windows": "unexpected" }))
+  assert_true(@core.session_block_ids({ "session_id": "s1" }).is_empty())
 
   let encoded = @core.format_run_marker("block:1", 4321)
   assert_eq(
