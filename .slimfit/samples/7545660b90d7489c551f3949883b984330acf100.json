@@ -1,0 +1,29 @@
+{
+  "tip": "7545660b90d7489c551f3949883b984330acf100",
+  "from": "ed74b1a604c80ff6fa11c8de151a18683cb05077",
+  "pool": 88,
+  "drawn": {
+    "moonbit": [
+      {
+        "name": "service/service.mbt:153:42: replace true with false in sweep_stale_runs [m-e53627d7be859ed0]",
+        "outcome": "survived"
+      },
+      {
+        "name": "service/service.mbt:718:26: replace == with != in open_window [m-081667045e6bc1d6]",
+        "outcome": "killed"
+      },
+      {
+        "name": "core/core.mbt:387:12: replace wm.get(\"focused_block_id\") is Some(String(id)) && id != \"\" with true in session_has_blocks [m-77473b00a69f6ccc]",
+        "outcome": "killed"
+      },
+      {
+        "name": "service/service.mbt:451:10: replace != with == in kill_if_empty_checkout [m-6d6d616f002fdee2]",
+        "outcome": "killed"
+      },
+      {
+        "name": "service/service.mbt:807:67: replace true with false in handle_terminal_run [m-9c5d2b6173a1ecf2]",
+        "outcome": "killed"
+      }
+    ]
+  }
+}

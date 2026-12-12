@@ -1013,6 +1013,193 @@ async test "stale run markers are swept and empty checkout sessions are deleted"
 }
 
 ///|
+async test "terminal run and worktree clear handle retries, errors, failed closes, and session pruning" {
+  let exe = binary()
+  let dir = "/tmp/factorium-rex-mutants-test-\{@async.now()}"
+  let wt_root = "\{dir}/worktrees"
+  let wt_path = "\{wt_root}/web/web-1"
+  let state_dir = "\{dir}/state"
+  for d in ["\{state_dir}/wt", "\{state_dir}/watch"] {
+    @fs.mkdir(d, recursive=true, allow_existing=true)
+  }
+  @fs.write_text("\{state_dir}/wt/wt-1", "wt-1", create_mode=CreateOrTruncate)
+  let retry_flag = "\{dir}/retry-once.flag"
+  let close_log = "\{dir}/closed.log"
+  let kill_log = "\{dir}/killed.log"
+  let inspect_log = "\{dir}/inspected.log"
+  let script = "\{dir}/fake-rex-mutants.sh"
+  let body =
+    $|#!/bin/sh
+    $|if [ "$1" = "-S" ]; then shift 2; fi
+    $|case "$1 $2" in
+    $|  "ls --json")
+    $|    if [ -f "\{retry_flag}" ]; then
+    $|      echo '{"sessions":[{"session_id":"session:watch","label":"factorium"},{"session_id":"session:wt","label":"factorium:wt"}]}'
+    $|    else
+    $|      echo '{"sessions":[{"session_id":"session:watch","label":"factorium"},{"session_id":"session:wt","label":"factorium:wt"},{"session_id":"session:stale-retry","label":"factorium:retry"}]}'
+    $|    fi
+    $|    ;;
+    $|  "api call")
+    $|    echo '{"session_id":"session:fresh-retry"}'
+    $|    ;;
+    $|  "window new")
+    $|    sid="$4"
+    $|    title="$5"
+    $|    if [ "$sid" = "session:stale-retry" ]; then
+    $|      touch "\{retry_flag}"
+    $|      echo "Error: session not_found" >&2
+    $|      exit 1
+    $|    fi
+    $|    printf '{"window_id":"w:%s","block_id":"block:%s"}\{"\\n"}' "$title" "$title"
+    $|    ;;
+    $|  "session inspect")
+    $|    echo "$3" >> "\{inspect_log}"
+    $|    key="${3#session:}"
+    $|    if [ "$key" = "wt" ] && [ -f "\{state_dir}/wt/wt-1" ]; then
+    $|      echo '{"session_id":"session:wt","label":"factorium:wt","windows":[{"window_id":"w:wt-1","label":"wt-1","focused_block_id":"block:wt-1"}]}'
+    $|    elif [ "$key" = "watch" ]; then
+    $|      echo '{"session_id":"session:watch","label":"factorium"}'
+    $|    else
+    $|      printf '{"session_id":"%s","label":"factorium:%s"}\{"\\n"}' "$3" "$key"
+    $|    fi
+    $|    ;;
+    $|  "block call")
+    $|    handle="$4"
+    $|    method="$7"
+    $|    case "$method" in
+    $|      process)
+    $|        case "$handle" in
+    $|          block:proc-err)
+    $|            echo "Error: daemon busy" >&2
+    $|            exit 1
+    $|            ;;
+    $|          block:wt-1)
+    $|            echo '{"last_exit":null,"child":{"pid":1,"user_id":501,"name":"sh","cwd":"\{wt_path}"}}'
+    $|            ;;
+    $|          block:close-fail|block:watch-run)
+    $|            echo '{"last_exit":{"exit_code":0}}'
+    $|            ;;
+    $|          *)
+    $|            echo "unexpected process handle: $handle" >&2
+    $|            exit 1
+    $|            ;;
+    $|        esac
+    $|        ;;
+    $|      format)
+    $|        echo '{"content":"ok"}'
+    $|        ;;
+    $|      *)
+    $|        echo "unexpected method: $method" >&2
+    $|        exit 1
+    $|        ;;
+    $|    esac
+    $|    ;;
+    $|  "block close")
+    $|    if [ "$4" = "block:close-fail" ]; then
+    $|      echo "Error: daemon unreachable" >&2
+    $|      exit 1
+    $|    fi
+    $|    echo "$4" >> "\{close_log}"
+    $|    rm -f "\{state_dir}"/*/"${4#block:}"
+    $|    exit 0
+    $|    ;;
+    $|  "session kill")
+    $|    echo "$3" >> "\{kill_log}"
+    $|    exit 0
+    $|    ;;
+    $|  *)
+    $|    echo "unexpected: $*" >&2
+    $|    exit 1
+    $|    ;;
+    $|esac
+    $|
+  @fs.write_text(script, body, create_mode=CreateOrTruncate, permission=0o755)
+  let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
+
+  // 1. `open_window` retries once when `window new` fails with not_found for a stale session.
+  let (c1, o1, e1) = run(
+    [
+      "terminal", "open", "--dir", dir, "--title", "retry", "--command", "true",
+      "--group", "factorium:retry",
+    ],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((c1, e1), (0, ""))
+  assert_eq(@json.parse(o1), { "handle": "block:retry" })
+  assert_true(@fs.exists(retry_flag))
+
+  // 2. `terminal run` still closes the block and removes its marker on a process-query error.
+  let (c2, o2, e2) = run(
+    [
+      "terminal", "run", "--dir", dir, "--title", "proc-err", "--command", "true",
+      "--group", "factorium:wt",
+    ],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((c2, e2), (1, ""))
+  let refused : @core.Answer = @json.from_json(@json.parse(o2))
+  guard refused is Refused(faults~, ..) && faults.length() == 1 else {
+    fail("expected Refused, got \{o2}")
+  }
+  assert_eq(faults[0].code, Backend)
+  assert_true(@fs.read_text(close_log).contains("block:proc-err"))
+  assert_false(@fs.exists("\{wt_root}/.runs/block-proc-err"))
+
+  // 3. `terminal run` keeps the run marker when closing the block fails, so a later sweep can retry.
+  let (c3, o3, e3) = run(
+    [
+      "terminal", "run", "--dir", dir, "--title", "close-fail", "--command", "true",
+      "--group", "factorium:wt",
+    ],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((c3, e3), (0, ""))
+  assert_eq(@json.parse(o3), {
+    "exit_code": 0,
+    "timed_out": false,
+    "output": "ok",
+  })
+  assert_true(@fs.exists("\{wt_root}/.runs/block-close-fail"))
+  @fs.remove("\{wt_root}/.runs/block-close-fail", allow_missing=true)
+
+  // 4. `terminal run` in the watch session skips `session inspect` during targeted pruning.
+  @fs.remove(inspect_log, allow_missing=true)
+  let (c4, o4, e4) = run(
+    [
+      "terminal", "run", "--dir", dir, "--title", "watch-run", "--command", "true",
+    ],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((c4, e4), (0, ""))
+  assert_eq(@json.parse(o4), {
+    "exit_code": 0,
+    "timed_out": false,
+    "output": "ok",
+  })
+  let inspected = @fs.read_text(inspect_log) catch { _ => "" }
+  assert_false(inspected.contains("session:watch"))
+
+  // 5. `worktree clear` prunes a checkout session emptied by closing its last terminal.
+  @fs.remove(close_log, allow_missing=true)
+  @fs.remove(kill_log, allow_missing=true)
+  let (c5, o5, e5) = run(
+    ["worktree", "clear", "--path", wt_path],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((c5, e5), (0, ""))
+  assert_eq(@json.parse(o5), { "ok": true })
+  assert_true(@fs.read_text(close_log).contains("block:wt-1"))
+  assert_true(@fs.read_text(kill_log).contains("session:wt"))
+
+  @fs.remove(dir, recursive=true, allow_missing=true)
+}
+
+///|
 async test "terminal run --help documents closing the window when ended" {
   let (code, out, err) = run(["terminal", "run", "--help"])
   assert_eq((code, err), (0, ""))
