@@ -186,7 +186,7 @@ fn manual() -> @help.Help[Command] {
     text=(
       #|Rex server workspace and terminal backend for factorium: manages git worktrees and Rex sessions/windows/blocks behind the factorium backend CLI contract.
       #|
-      #|Set `FACTORIUM_REX_SERVER` (or `$XDG_CONFIG_HOME/factorium-rex/server`) to pass `-S <server>` to `rex`.
+      #|Install with `brew install sunfmin/tap/factorium-rex`; it requires `git`, `rex`, and a reachable Rex server. Set `FACTORIUM_REX_SERVER` (or `$XDG_CONFIG_HOME/factorium-rex/server`) to pass `-S <server>` to `rex`. `factorium` uses `factorium-rex` by default when `factorium settings backend` is unset; installing it does not override an explicit `factorium settings backend factorium-orca` (switch with `factorium settings backend factorium-rex`).
       #|
       #|Every command answers one JSON object on stdout. A refusal is `{"error": "…", "faults": [{"code": "…", "message": "…", "fix": "…"}]}`, its exit code the first fault's; each code is one of:
       #|

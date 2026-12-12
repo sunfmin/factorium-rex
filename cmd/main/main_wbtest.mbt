@@ -785,6 +785,9 @@ async test "--help answers the manual's index" {
   let (code, out, err) = run(["--help"])
   assert_eq((code, err), (0, ""))
   assert_eq(out, manual().index())
+  assert_true(out.contains("brew install sunfmin/tap/factorium-rex"))
+  assert_true(out.contains("requires `git`, `rex`, and a reachable Rex server"))
+  assert_true(out.contains("factorium settings backend"))
 }
 
 ///|
