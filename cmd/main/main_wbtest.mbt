@@ -1,6 +1,12 @@
 ///|
-/// The binary built for native: the path of its executable.
+let cached_exe : Ref[String?] = { val: None, }
+
+///|
+/// The binary built for native: the path of its executable, cached across tests.
 async fn binary() -> String {
+  if cached_exe.val is Some(path) {
+    return path
+  }
   let built = @process.run(
     "moon",
     ["build", "--target", "native", "cmd/main"],
@@ -21,6 +27,7 @@ async fn binary() -> String {
   guard path.next() is Some(path) else {
     fail("`moon build` named no main.exe: \{built.stdout_text()}")
   }
+  cached_exe.val = Some(path)
   path
 }
 
@@ -48,43 +55,50 @@ async fn run(
 }
 
 ///|
-/// Writes an executable fake `rex` script and a real temp git repo.
-async fn fake_env(tag : String) -> (String, String, String, String) {
+/// Writes an executable fake `rex` script and (when `with_git`) a real temp git repo.
+async fn fake_env(
+  tag : String,
+  with_git~ : Bool = true,
+) -> (String, String, String, String) {
   let dir = "/tmp/factorium-rex-test-\{tag}-\{@async.now()}"
   let repo = "\{dir}/web"
   let wt_root = "\{dir}/worktrees"
-  @fs.mkdir(repo, recursive=true, allow_existing=true)
-  let _ = @process.run(
-    "git",
-    ["-C", repo, "init", "-q"],
-    stdout=Collect,
-    stderr=Collect,
-  )
-  let _ = @process.run(
-    "git",
-    ["-C", repo, "config", "user.email", "t@t.test"],
-    stdout=Collect,
-    stderr=Collect,
-  )
-  let _ = @process.run(
-    "git",
-    ["-C", repo, "config", "user.name", "Test"],
-    stdout=Collect,
-    stderr=Collect,
-  )
-  @fs.write_text("\{repo}/README.md", "hello\n", create_mode=CreateOrTruncate)
-  let _ = @process.run(
-    "git",
-    ["-C", repo, "add", "."],
-    stdout=Collect,
-    stderr=Collect,
-  )
-  let _ = @process.run(
-    "git",
-    ["-C", repo, "commit", "-q", "-m", "init"],
-    stdout=Collect,
-    stderr=Collect,
-  )
+  if with_git {
+    @fs.mkdir(repo, recursive=true, allow_existing=true)
+    let _ = @process.run(
+      "git",
+      ["-C", repo, "init", "-q"],
+      stdout=Collect,
+      stderr=Collect,
+    )
+    let _ = @process.run(
+      "git",
+      ["-C", repo, "config", "user.email", "t@t.test"],
+      stdout=Collect,
+      stderr=Collect,
+    )
+    let _ = @process.run(
+      "git",
+      ["-C", repo, "config", "user.name", "Test"],
+      stdout=Collect,
+      stderr=Collect,
+    )
+    @fs.write_text("\{repo}/README.md", "hello\n", create_mode=CreateOrTruncate)
+    let _ = @process.run(
+      "git",
+      ["-C", repo, "add", "."],
+      stdout=Collect,
+      stderr=Collect,
+    )
+    let _ = @process.run(
+      "git",
+      ["-C", repo, "commit", "-q", "-m", "init"],
+      stdout=Collect,
+      stderr=Collect,
+    )
+  } else {
+    @fs.mkdir(dir, recursive=true, allow_existing=true)
+  }
   let script = "\{dir}/fake-rex.sh"
   let close_log = "\{dir}/closed.log"
   let events_log = "\{dir}/events.log"
@@ -226,7 +240,7 @@ async fn fake_env(tag : String) -> (String, String, String, String) {
 
 ///|
 async test "doctor answers empty findings when git and rex run, exit 0" {
-  let (dir, script, _, wt_root) = fake_env("doctor")
+  let (dir, script, _, wt_root) = fake_env("doctor", with_git=false)
   let (code, out, err) = run(["doctor"], extra_env={
     "FACTORIUM_REX_BIN": script,
     "FACTORIUM_REX_WORKTREES": wt_root,
@@ -504,116 +518,158 @@ async test "terminal run handles exit codes, tab close, timeout, and terminal li
   let exe = binary()
   let (dir, script, wt_root) = fake_run_env("cases")
   let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
-
-  // 1-5. Normal exit, Ctrl+C (130), signal (-1 -> null), tab close (not_found), timeout.
-  let cases : Array[(String, String, String?, Json)] = [
-    (
-      "run-ok",
-      "echo hi",
-      None,
-      { "exit_code": 0, "timed_out": false, "output": "out:block:run-ok\n" },
-    ),
-    (
-      "run-ctrlc",
-      "sleep 60",
-      None,
-      {
-        "exit_code": 130,
-        "timed_out": false,
-        "output": "out:block:run-ctrlc\n",
-      },
-    ),
-    (
-      "run-signal",
-      "sleep 60",
-      None,
-      {
-        "exit_code": Json::null(),
-        "timed_out": false,
-        "output": "out:block:run-signal\n",
-      },
-    ),
-    (
-      "run-closed",
-      "sleep 60",
-      None,
-      { "exit_code": Json::null(), "timed_out": false, "output": "" },
-    ),
-    (
-      "run-timeout",
-      "sleep 60",
-      Some("1"),
-      {
-        "exit_code": Json::null(),
-        "timed_out": true,
-        "output": "out:block:run-timeout\n",
-      },
-    ),
-  ]
-  for c in cases {
-    @fs.write_text("\{dir}/next-title", c.0, create_mode=CreateOrTruncate)
-    let args : Array[String] = [
-      "terminal",
-      "run",
-      "--dir",
-      dir,
-      "--title",
-      c.0,
-      "--command",
-      c.1,
-      "--group",
-      "factorium:web",
-    ]
-    if c.2 is Some(secs) {
-      args.push("--timeout")
-      args.push(secs)
-    }
-    let (code, out, err) = run(args, exe~, extra_env=env)
-    assert_eq((code, err), (0, ""))
-    assert_eq(@json.parse(out), c.3)
+  let (tdir, tscript, twt_root) = fake_run_env("timeout")
+  let tenv = {
+    "FACTORIUM_REX_BIN": tscript,
+    "FACTORIUM_REX_WORKTREES": twt_root,
   }
-
-  // 6. Active transient run block is excluded from `terminal list` while running,
-  // and its tracking file is removed once it finishes.
-  @fs.mkdir("\{wt_root}/.terminals", recursive=true, allow_existing=true)
   @fs.write_text(
-    "\{wt_root}/.terminals/block-worker.json",
-    "{\"handle\":\"block:worker\",\"title\":\"web#1\"}",
+    "\{tdir}/next-title",
+    "run-timeout",
     create_mode=CreateOrTruncate,
   )
-  @fs.write_text("\{dir}/next-title", "run-live", create_mode=CreateOrTruncate)
-  @async.with_task_group(group => {
-    let run_task = group.spawn(async fn() {
+
+  // Run the 1s timeout case concurrently with the fast exit/close/list/usage cases.
+  @async.with_task_group(outer => {
+    let timeout_task = outer.spawn(async fn() {
       run(
         [
-          "terminal", "run", "--dir", dir, "--title", "run-live", "--command", "gate",
-          "--group", "factorium:web", "--timeout", "10",
+          "terminal", "run", "--dir", tdir, "--title", "run-timeout", "--command",
+          "sleep 60", "--group", "factorium:web", "--timeout", "1",
+        ],
+        exe~,
+        extra_env=tenv,
+      )
+    })
+
+    // 1-4. Normal exit, Ctrl+C (130), signal (-1 -> null), tab close (not_found).
+    let cases : Array[(String, String, Json)] = [
+      (
+        "run-ok",
+        "echo hi",
+        { "exit_code": 0, "timed_out": false, "output": "out:block:run-ok\n" },
+      ),
+      (
+        "run-ctrlc",
+        "sleep 60",
+        {
+          "exit_code": 130,
+          "timed_out": false,
+          "output": "out:block:run-ctrlc\n",
+        },
+      ),
+      (
+        "run-signal",
+        "sleep 60",
+        {
+          "exit_code": Json::null(),
+          "timed_out": false,
+          "output": "out:block:run-signal\n",
+        },
+      ),
+      (
+        "run-closed",
+        "sleep 60",
+        { "exit_code": Json::null(), "timed_out": false, "output": "" },
+      ),
+    ]
+    for c in cases {
+      @fs.write_text("\{dir}/next-title", c.0, create_mode=CreateOrTruncate)
+      let (code, out, err) = run(
+        [
+          "terminal",
+          "run",
+          "--dir",
+          dir,
+          "--title",
+          c.0,
+          "--command",
+          c.1,
+          "--group",
+          "factorium:web",
         ],
         exe~,
         extra_env=env,
       )
-    })
-    let polled_flag = "\{dir}/polled.flag"
-    let wait_deadline = @async.now() + 5000L
-    while !@fs.exists(polled_flag) && @async.now() < wait_deadline {
-      @async.sleep(50)
+      assert_eq((code, err), (0, ""))
+      assert_eq(@json.parse(out), c.2)
     }
-    assert_true(@fs.exists(polled_flag))
-    let orphan_marker = "\{wt_root}/.runs/block-orphan"
-    @fs.write_text(orphan_marker, "block:orphan", create_mode=CreateOrTruncate)
-    let (cl, ol, el) = run(["terminal", "list"], exe~, extra_env=env)
-    assert_eq((cl, el), (0, ""))
-    assert_eq(@json.parse(ol), {
-      "terminals": [{ "handle": "block:worker", "title": "web#1" }],
+
+    // 6. Active transient run block is excluded from `terminal list` while running,
+    // and its tracking file is removed once it finishes.
+    @fs.mkdir("\{wt_root}/.terminals", recursive=true, allow_existing=true)
+    @fs.write_text(
+      "\{wt_root}/.terminals/block-worker.json",
+      "{\"handle\":\"block:worker\",\"title\":\"web#1\"}",
+      create_mode=CreateOrTruncate,
+    )
+    @fs.write_text(
+      "\{dir}/next-title",
+      "run-live",
+      create_mode=CreateOrTruncate,
+    )
+    @async.with_task_group(group => {
+      let run_task = group.spawn(async fn() {
+        run(
+          [
+            "terminal", "run", "--dir", dir, "--title", "run-live", "--command",
+            "gate", "--group", "factorium:web", "--timeout", "10",
+          ],
+          exe~,
+          extra_env=env,
+        )
+      })
+      let polled_flag = "\{dir}/polled.flag"
+      let wait_deadline = @async.now() + 5000L
+      while !@fs.exists(polled_flag) && @async.now() < wait_deadline {
+        @async.sleep(10)
+      }
+      assert_true(@fs.exists(polled_flag))
+      let orphan_marker = "\{wt_root}/.runs/block-orphan"
+      @fs.write_text(
+        orphan_marker,
+        "block:orphan",
+        create_mode=CreateOrTruncate,
+      )
+      let (cl, ol, el) = run(["terminal", "list"], exe~, extra_env=env)
+      assert_eq((cl, el), (0, ""))
+      assert_eq(@json.parse(ol), {
+        "terminals": [{ "handle": "block:worker", "title": "web#1" }],
+      })
+      assert_false(@fs.exists(orphan_marker))
+      @fs.write_text("\{dir}/release.flag", "go", create_mode=CreateOrTruncate)
+      let (c6, o6, e6) = run_task.wait()
+      assert_eq((c6, e6), (0, ""))
+      assert_eq(@json.parse(o6), {
+        "exit_code": 0,
+        "timed_out": false,
+        "output": "out:block:run-live\n",
+      })
     })
-    assert_false(@fs.exists(orphan_marker))
-    @fs.write_text("\{dir}/release.flag", "go", create_mode=CreateOrTruncate)
-    let (c6, o6, e6) = run_task.wait()
-    assert_eq((c6, e6), (0, ""))
-    assert_eq(@json.parse(o6), {
-      "exit_code": 0,
-      "timed_out": false,
-      "output": "out:block:run-live\n",
+
+    // 7. Usage validation: invalid --timeout returns exit 2.
+    let (cu, ou, eu) = run(
+      [
+        "terminal", "run", "--dir", dir, "--title", "bad", "--command", "true", "--timeout",
+        "0",
+      ],
+      exe~,
+      extra_env=env,
+    )
+    assert_eq((cu, eu), (2, ""))
+    let refused : @core.Answer = @json.from_json(@json.parse(ou))
+    guard refused is Refused(faults~, ..) && faults.length() == 1 else {
+      fail("expected Refused, got \{ou}")
+    }
+    assert_eq(faults[0].code, Usage)
+
+    // 5. Timeout case result.
+    let (ct, ot, et) = timeout_task.wait()
+    assert_eq((ct, et), (0, ""))
+    assert_eq(@json.parse(ot), {
+      "exit_code": Json::null(),
+      "timed_out": true,
+      "output": "out:block:run-timeout\n",
     })
   })
 
@@ -621,36 +677,22 @@ async test "terminal run handles exit codes, tab close, timeout, and terminal li
   // block:orphan had no pid, so terminal list swept and closed it).
   assert_eq(
     @fs.read_text("\{dir}/closed.log"),
-    "block:run-ok\nblock:run-ctrlc\nblock:run-signal\nblock:run-timeout\nblock:orphan\nblock:run-live\n",
+    "block:run-ok\nblock:run-ctrlc\nblock:run-signal\nblock:orphan\nblock:run-live\n",
   )
+  assert_eq(@fs.read_text("\{tdir}/closed.log"), "block:run-timeout\n")
 
   // All transient run markers were cleaned up.
-  let remaining_runs = @fs.readdir("\{wt_root}/.runs")
-  assert_eq(remaining_runs.length(), 0)
-
-  // 7. Usage validation: invalid --timeout returns exit 2.
-  let (cu, ou, eu) = run(
-    [
-      "terminal", "run", "--dir", dir, "--title", "bad", "--command", "true", "--timeout",
-      "0",
-    ],
-    exe~,
-    extra_env=env,
-  )
-  assert_eq((cu, eu), (2, ""))
-  let refused : @core.Answer = @json.from_json(@json.parse(ou))
-  guard refused is Refused(faults~, ..) && faults.length() == 1 else {
-    fail("expected Refused, got \{ou}")
-  }
-  assert_eq(faults[0].code, Usage)
+  assert_eq(@fs.readdir("\{wt_root}/.runs").length(), 0)
+  assert_eq(@fs.readdir("\{twt_root}/.runs").length(), 0)
 
   @fs.remove(dir, recursive=true, allow_missing=true)
+  @fs.remove(tdir, recursive=true, allow_missing=true)
 }
 
 ///|
 async test "terminal deliver and send preserve >2KB UTF-8 payloads atomically before Enter" {
   let exe = binary()
-  let (dir, script, _, wt_root) = fake_env("utf8send")
+  let (dir, script, _, wt_root) = fake_env("utf8send", with_git=false)
   let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
   let events_log = "\{dir}/events.log"
   let send_log = "\{dir}/send.bin"
@@ -759,66 +801,76 @@ async test "a command there is not is refused: usage, exit 2" {
 ///|
 async test "terminal run closes block and removes marker on SIGTERM, SIGINT, SIGHUP" {
   let exe = binary()
-  let (dir, script, wt_root) = fake_run_env("signals")
-  let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
-  let polled_flag = "\{dir}/polled.flag"
-  let close_log = "\{dir}/closed.log"
-
-  @fs.write_text("\{dir}/next-title", "run-live", create_mode=CreateOrTruncate)
-  for sig in ["TERM", "INT", "HUP"] {
-    @fs.remove(polled_flag, allow_missing=true)
-    @fs.remove(close_log, allow_missing=true)
-    let mut stdout_text = ""
-    @async.with_task_group(group => {
-      let proc = @process.spawn(
-        group,
-        exe,
-        [
-          "terminal", "run", "--dir", dir, "--title", "run-live", "--command", "sleep 60",
-          "--group", "factorium:web", "--timeout", "30",
-        ],
-        extra_env=env,
-        stdin=Empty,
-        stdout=Collect,
-        stderr=Collect,
-        accepted_exit_code=_ => true,
-      )
-      let reader = group.spawn(async fn() {
-        defer proc.stdout.close()
-        proc.stdout.text.read_all()
+  @async.with_task_group(outer => {
+    let tasks = ["TERM", "INT", "HUP"].map(sig => {
+      outer.spawn(async fn() {
+        let (dir, script, wt_root) = fake_run_env("signals-\{sig}")
+        let env = {
+          "FACTORIUM_REX_BIN": script,
+          "FACTORIUM_REX_WORKTREES": wt_root,
+        }
+        let polled_flag = "\{dir}/polled.flag"
+        let close_log = "\{dir}/closed.log"
+        @fs.write_text(
+          "\{dir}/next-title",
+          "run-live",
+          create_mode=CreateOrTruncate,
+        )
+        let mut stdout_text = ""
+        @async.with_task_group(group => {
+          let proc = @process.spawn(
+            group,
+            exe,
+            [
+              "terminal", "run", "--dir", dir, "--title", "run-live", "--command",
+              "sleep 60", "--group", "factorium:web", "--timeout", "30",
+            ],
+            extra_env=env,
+            stdin=Empty,
+            stdout=Collect,
+            stderr=Collect,
+            accepted_exit_code=_ => true,
+          )
+          let reader = group.spawn(async fn() {
+            defer proc.stdout.close()
+            proc.stdout.text.read_all()
+          })
+          let deadline = @async.now() + 5000L
+          while !@fs.exists(polled_flag) && @async.now() < deadline {
+            @async.sleep(10)
+          }
+          assert_true(@fs.exists(polled_flag))
+          let marker_path = "\{wt_root}/.runs/block-run-live"
+          assert_true(@fs.exists(marker_path))
+          let marker_raw = @fs.read_text(marker_path)
+          assert_eq(
+            @core.parse_run_marker(marker_raw),
+            Some({ handle: "block:run-live", pid: Some(proc.pid), }),
+          )
+          let _ = @process.run(
+            "/bin/kill",
+            ["-\{sig}", proc.pid.to_string()],
+            stdout=Collect,
+            stderr=Collect,
+          )
+          let _ = proc.wait()
+          stdout_text = reader.wait()
+          proc.stderr.close()
+        })
+        assert_eq(@json.parse(stdout_text), {
+          "exit_code": Json::null(),
+          "timed_out": false,
+          "output": "",
+        })
+        assert_eq(@fs.read_text(close_log), "block:run-live\n")
+        assert_false(@fs.exists("\{wt_root}/.runs/block-run-live"))
+        @fs.remove(dir, recursive=true, allow_missing=true)
       })
-      let deadline = @async.now() + 5000L
-      while !@fs.exists(polled_flag) && @async.now() < deadline {
-        @async.sleep(25)
-      }
-      assert_true(@fs.exists(polled_flag))
-      let marker_path = "\{wt_root}/.runs/block-run-live"
-      assert_true(@fs.exists(marker_path))
-      let marker_raw = @fs.read_text(marker_path)
-      assert_eq(
-        @core.parse_run_marker(marker_raw),
-        Some({ handle: "block:run-live", pid: Some(proc.pid), }),
-      )
-      let _ = @process.run(
-        "/bin/kill",
-        ["-\{sig}", proc.pid.to_string()],
-        stdout=Collect,
-        stderr=Collect,
-      )
-      let _ = proc.wait()
-      stdout_text = reader.wait()
-      proc.stderr.close()
     })
-    assert_eq(@json.parse(stdout_text), {
-      "exit_code": Json::null(),
-      "timed_out": false,
-      "output": "",
-    })
-    assert_eq(@fs.read_text(close_log), "block:run-live\n")
-    assert_false(@fs.exists("\{wt_root}/.runs/block-run-live"))
-  }
-
-  @fs.remove(dir, recursive=true, allow_missing=true)
+    for t in tasks {
+      t.wait()
+    }
+  })
 }
 
 ///|

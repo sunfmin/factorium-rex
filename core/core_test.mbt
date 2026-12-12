@@ -3,6 +3,13 @@ test "exit codes and helpers" {
   assert_eq(@core.Answer::Ok.exit_code().get(), 0)
   assert_eq(@core.Answer::usage("bad").exit_code().get(), 2)
   assert_eq(@core.Answer::backend("boom").exit_code().get(), 1)
+  assert_eq(@core.parse_positive("", 42), Some(42))
+  assert_eq(@core.parse_positive("1", 42), Some(1))
+  assert_eq(@core.parse_positive("2147483647", 42), Some(2147483647))
+  assert_eq(@core.parse_positive("2147483648", 42), None)
+  assert_eq(@core.parse_positive("0", 42), None)
+  assert_eq(@core.parse_positive("-1", 42), None)
+  assert_eq(@core.parse_positive("12a", 42), None)
   assert_eq(@core.sanitize_slug("web#42 / landing"), "web-42-landing")
   assert_eq(@core.basename("/Users/me/src/web/"), "web")
   assert_eq(@core.tail_lines("a\nb\nc\n", 2), ["b", "c"])
@@ -20,7 +27,8 @@ test "exit codes and helpers" {
 
 ///|
 test "plan_window_split, session_block_ids, and run marker codec" {
-  // Missing window returns None.
+  // Missing windows key and missing window label return None.
+  assert_eq(@core.plan_window_split(Json::empty_object(), "a"), None)
   assert_eq(@core.plan_window_split({ "windows": [] }, "a"), None)
   // Single block -> split right on that block.
   let one : Json = {
@@ -77,6 +85,56 @@ test "plan_window_split, session_block_ids, and run marker codec" {
   }
   assert_eq(
     @core.plan_window_split(three, "a"),
+    Some({ anchor: "b2", direction: "right", }),
+  )
+  // Two horizontal panes (balance=+1 > 0) split "below"; skips non-matching window.
+  let two_horiz : Json = {
+    "windows": [
+      { "label": "other", "focused_block_id": "b0" },
+      {
+        "label": "a",
+        "layers": [
+          {
+            "kind": "tiled",
+            "layout": {
+              "rect": [0, 0, 1, 1],
+              "split": {
+                "direction": "horizontal",
+                "before": { "block_id": "b_norect" },
+                "after": { "rect": [0.5, 0, 0.5, 1], "block_id": "b2" },
+              },
+            },
+          },
+        ],
+      },
+    ],
+  }
+  assert_eq(
+    @core.plan_window_split(two_horiz, "a"),
+    Some({ anchor: "b2", direction: "below", }),
+  )
+  // Unknown split direction contributes 0 balance, so next split goes "right".
+  let unknown_dir : Json = {
+    "windows": [
+      {
+        "label": "a",
+        "layers": [
+          {
+            "kind": "tiled",
+            "layout": {
+              "split": {
+                "direction": "diagonal",
+                "before": { "rect": [0, 0, 0.4, 1], "block_id": "b1" },
+                "after": { "rect": [0.4, 0, 0.6, 1], "block_id": "b2" },
+              },
+            },
+          },
+        ],
+      },
+    ],
+  }
+  assert_eq(
+    @core.plan_window_split(unknown_dir, "a"),
     Some({ anchor: "b2", direction: "right", }),
   )
   let ids = @core.session_block_ids(three)
@@ -162,6 +220,10 @@ test "process_state parses running, normal exit, and signal exit" {
   }
   assert_eq(
     @core.process_state(signaled),
+    @core.ProcessState::Exited(exit_code=None),
+  )
+  assert_eq(
+    @core.process_state({ "last_exit": true }),
     @core.ProcessState::Exited(exit_code=None),
   )
 }
