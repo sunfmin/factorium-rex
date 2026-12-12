@@ -1,0 +1,10 @@
+{
+  "tree": "89d6495c8ecaadd84d690a4fae09255079344386+7421b13842d1d72e",
+  "lines": 129,
+  "serves": "factorium-rex#10",
+  "considered": "Reused list_factorium_terminals for pruning empty checkout sessions, moonbitlang/core/async built-in SIGTERM/SIGINT/SIGHUP cancellation instead of custom C signal handlers, and removed finish_run/close_run_window/read_run_blocks",
+  "reviewer": "codex:01a269c4-9b6b-7070-8e3d-2fcd9a8c6fe3:default",
+  "author": "agy:f1886cf8-ca88-597e-938f-79707366bdd3:default",
+  "cut": "In service/service.mbt, share the checkout-label check, block check and session kill between targeted cleanup and terminal listing, passing listing’s existing inspect result, and make the run loop return its answer and whether the block is already gone so one cancellation-protected cleanup handles closing, pruning and marker removal. In cmd/main/main_wbtest.mbt, reuse fake_run_env for the stale-run scenario and generate session inspect replies from the state files instead of repeating a shell branch for each session.",
+  "answer": "Extracted kill_if_empty_checkout shared by prune_session_if_empty and list_factorium_terminals, unified handle_terminal_run cleanup into one protect_from_cancel block returning (answer, needs_close) and deleted finish_run/close_run_window, and replaced the per-session shell branches in main_wbtest.mbt with state-file-driven session inspect generation; kept a dedicated fake script for the multi-session state test because fake_run_env hardcodes a single static session:1 and asserts terminal-run flags."
+}

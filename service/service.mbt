@@ -443,15 +443,28 @@ async fn handle_worktree_set(
 }
 
 ///|
+async fn kill_if_empty_checkout(
+  sid : String,
+  label : String,
+  inspected : Json,
+) -> Bool {
+  if sid != "" &&
+    @core.is_checkout_session(label) &&
+    !@core.session_has_blocks(inspected) {
+    let _ = run_rex(["session", "kill", sid])
+    true
+  } else {
+    false
+  }
+}
+
+///|
 async fn prune_session_if_empty(sid : String, label : String) -> Unit {
   if sid == "" || !@core.is_checkout_session(label) {
     return
   }
-  match rex_json(["session", "inspect", sid, "--json"]) {
-    Ok(inspected) if !@core.session_has_blocks(inspected) => {
-      let _ = run_rex(["session", "kill", sid])
-    }
-    _ => ()
+  if rex_json(["session", "inspect", sid, "--json"]) is Ok(inspected) {
+    let _ = kill_if_empty_checkout(sid, label, inspected)
   }
 }
 
@@ -484,10 +497,7 @@ async fn list_factorium_terminals(
       Ok(v) => v
       Err(_) => continue
     }
-    if prune_empty &&
-      @core.is_checkout_session(label) &&
-      !@core.session_has_blocks(inspected) {
-      let _ = run_rex(["session", "kill", sid])
+    if prune_empty && kill_if_empty_checkout(sid, label, inspected) {
       continue
     }
     guard json_obj(Some(inspected)) is Some(im) &&
@@ -745,28 +755,6 @@ async fn capture_run_output(handle : String) -> String {
 }
 
 ///|
-async fn close_run_window(win : OpenedWindow) -> Unit {
-  @async.protect_from_cancel(async fn() {
-    let closed = close_block(win.handle)
-    prune_session_if_empty(win.sid, win.label)
-    if closed is Ok(_) {
-      unmark_run_block(win.handle)
-    }
-  })
-}
-
-///|
-async fn finish_run(
-  win : OpenedWindow,
-  exit_code : Int32?,
-  timed_out : Bool,
-) -> @core.Answer {
-  let output = capture_run_output(win.handle)
-  close_run_window(win)
-  @core.Answer::TerminalRan(exit_code~, timed_out~, output~)
-}
-
-///|
 async fn handle_terminal_run(
   dir : String,
   title : String,
@@ -786,34 +774,39 @@ async fn handle_terminal_run(
     Ok(w) => w
     Err(e) => return @core.Answer::backend(e)
   }
-  let outcome : @core.Answer? = @async.handle_cancellation(async fn() {
+  let outcome : (@core.Answer, Bool)? = @async.handle_cancellation(async fn() {
     mark_run_block(win.handle)
     let deadline : Int64? = timeout.map(s => @async.now() + s.to_int64() * 1000L)
     for ;; {
       match query_process_state(win.handle) {
-        Ok(Some(Exited(exit_code~))) => return finish_run(win, exit_code, false)
-        Ok(Some(Running)) => ()
-        Ok(None) => {
-          @async.protect_from_cancel(async fn() {
-            prune_session_if_empty(win.sid, win.label)
-            unmark_run_block(win.handle)
-          })
-          return @core.Answer::TerminalRan(
-            exit_code=None,
-            timed_out=false,
-            output="",
+        Ok(Some(Exited(exit_code~))) => {
+          let output = capture_run_output(win.handle)
+          return (
+            @core.Answer::TerminalRan(exit_code~, timed_out=false, output~),
+            true,
           )
         }
-        Err(e) => {
-          close_run_window(win)
-          return @core.Answer::backend(e)
-        }
+        Ok(Some(Running)) => ()
+        Ok(None) =>
+          return (
+            @core.Answer::TerminalRan(
+              exit_code=None,
+              timed_out=false,
+              output="",
+            ),
+            false,
+          )
+        Err(e) => return (@core.Answer::backend(e), true)
       }
       match deadline {
         Some(dl) => {
           let rem = dl - @async.now()
           if rem <= 0L {
-            return finish_run(win, None, true)
+            let output = capture_run_output(win.handle)
+            return (
+              @core.Answer::TerminalRan(exit_code=None, timed_out=true, output~),
+              true,
+            )
           }
           @async.sleep(if rem < 200L { rem.to_int() } else { 200 })
         }
@@ -821,13 +814,20 @@ async fn handle_terminal_run(
       }
     }
   })
-  match outcome {
-    Some(answer) => answer
-    None => {
-      close_run_window(win)
-      @core.Answer::TerminalRan(exit_code=None, timed_out=false, output="")
+  let (answer, needs_close) = outcome.unwrap_or(
+    (
+      @core.Answer::TerminalRan(exit_code=None, timed_out=false, output=""),
+      true,
+    ),
+  )
+  @async.protect_from_cancel(async fn() {
+    let closed = if needs_close { close_block(win.handle) } else { Ok(()) }
+    prune_session_if_empty(win.sid, win.label)
+    if closed is Ok(_) {
+      unmark_run_block(win.handle)
     }
-  }
+  })
+  answer
 }
 
 ///|

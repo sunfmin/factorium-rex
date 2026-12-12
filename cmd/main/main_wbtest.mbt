@@ -811,35 +811,36 @@ async test "stale run markers are swept and empty checkout sessions are deleted"
   let dir = "/tmp/factorium-rex-cleanup-test-\{@async.now()}"
   let wt_root = "\{dir}/worktrees"
   let runs = "\{wt_root}/.runs"
-  @fs.mkdir(runs, recursive=true, allow_existing=true)
   let state_dir = "\{dir}/state"
-  @fs.mkdir(state_dir, recursive=true, allow_existing=true)
+  for
+    d in [
+      runs,
+      "\{state_dir}/watch",
+      "\{state_dir}/x",
+      "\{state_dir}/empty",
+      "\{state_dir}/stale",
+    ] {
+    @fs.mkdir(d, recursive=true, allow_existing=true)
+  }
   let close_log = "\{dir}/closed.log"
   let kill_log = "\{dir}/killed.log"
   let script = "\{dir}/fake-rex-cleanup.sh"
 
-  // State files represent live blocks per session; `block close` removes them.
-  @fs.write_text("\{state_dir}/x-1", "block:x-1", create_mode=CreateOrTruncate)
-  @fs.write_text(
-    "\{state_dir}/watch-1",
-    "block:watch-1",
-    create_mode=CreateOrTruncate,
-  )
-  @fs.write_text(
-    "\{state_dir}/dead-1",
-    "block:dead-1",
-    create_mode=CreateOrTruncate,
-  )
-  @fs.write_text(
-    "\{state_dir}/legacy-1",
-    "block:legacy-1",
-    create_mode=CreateOrTruncate,
-  )
-  @fs.write_text(
-    "\{state_dir}/alive-1",
-    "block:alive-1",
-    create_mode=CreateOrTruncate,
-  )
+  // State files `state_dir/<session>/<block>` represent live blocks; `block close` removes them.
+  for
+    pair in [
+      ("watch", "watch-1"),
+      ("x", "x-1"),
+      ("stale", "dead-1"),
+      ("stale", "legacy-1"),
+      ("stale", "alive-1"),
+    ] {
+    @fs.write_text(
+      "\{state_dir}/\{pair.0}/\{pair.1}",
+      pair.1,
+      create_mode=CreateOrTruncate,
+    )
+  }
 
   let body =
     $|#!/bin/sh
@@ -849,38 +850,21 @@ async test "stale run markers are swept and empty checkout sessions are deleted"
     $|    echo '{"sessions":[{"session_id":"session:watch","label":"factorium"},{"session_id":"session:x","label":"factorium:x"},{"session_id":"session:empty","label":"factorium:empty"},{"session_id":"session:stale","label":"factorium:stale"}]}'
     $|    ;;
     $|  "session inspect")
-    $|    sid="$3"
-    $|    case "$sid" in
-    $|      session:watch)
-    $|        if [ -f "\{state_dir}/watch-1" ]; then
-    $|          echo '{"session_id":"session:watch","label":"factorium","windows":[{"window_id":"w:watch","label":"watch","focused_block_id":"block:watch-1"}]}'
-    $|        else
-    $|          echo '{"session_id":"session:watch","label":"factorium"}'
-    $|        fi
-    $|        ;;
-    $|      session:x)
-    $|        if [ -f "\{state_dir}/x-1" ]; then
-    $|          echo '{"session_id":"session:x","label":"factorium:x","windows":[{"window_id":"w:x","label":"x#1","focused_block_id":"block:x-1"}]}'
-    $|        else
-    $|          echo '{"session_id":"session:x","label":"factorium:x"}'
-    $|        fi
-    $|        ;;
-    $|      session:empty)
-    $|        echo '{"session_id":"session:empty","label":"factorium:empty"}'
-    $|        ;;
-    $|      session:stale)
-    $|        if [ -f "\{state_dir}/dead-1" ] || [ -f "\{state_dir}/legacy-1" ] || [ -f "\{state_dir}/alive-1" ]; then
-    $|          wins=""
-    $|          [ -f "\{state_dir}/dead-1" ] && wins="${wins}"'{"window_id":"w:d","label":"d","focused_block_id":"block:dead-1"},'
-    $|          [ -f "\{state_dir}/legacy-1" ] && wins="${wins}"'{"window_id":"w:l","label":"l","focused_block_id":"block:legacy-1"},'
-    $|          [ -f "\{state_dir}/alive-1" ] && wins="${wins}"'{"window_id":"w:a","label":"a","focused_block_id":"block:alive-1"},'
-    $|          wins="${wins%,}"
-    $|          printf '{"session_id":"session:stale","label":"factorium:stale","windows":[%s]}\{"\\n"}' "$wins"
-    $|        else
-    $|          echo '{"session_id":"session:stale","label":"factorium:stale"}'
-    $|        fi
-    $|        ;;
-    $|    esac
+    $|    key="${3#session:}"
+    $|    label="factorium:$key"
+    $|    [ "$key" = "watch" ] && label="factorium"
+    $|    wins=""
+    $|    for f in "\{state_dir}/$key"/*; do
+    $|      [ -f "$f" ] || continue
+    $|      b=$(basename "$f")
+    $|      wins="${wins}"'{"window_id":"w:'"$b"'","label":"'"$b"'","focused_block_id":"block:'"$b"'"},'
+    $|    done
+    $|    wins="${wins%,}"
+    $|    if [ -n "$wins" ]; then
+    $|      printf '{"session_id":"%s","label":"%s","windows":[%s]}\{"\\n"}' "$3" "$label" "$wins"
+    $|    else
+    $|      printf '{"session_id":"%s","label":"%s"}\{"\\n"}' "$3" "$label"
+    $|    fi
     $|    ;;
     $|  "window new")
     $|    echo '{"window_id":"w:run","block_id":"block:run-once"}'
@@ -892,15 +876,8 @@ async test "stale run markers are swept and empty checkout sessions are deleted"
     $|    esac
     $|    ;;
     $|  "block close")
-    $|    handle="$4"
-    $|    echo "$handle" >> "\{close_log}"
-    $|    case "$handle" in
-    $|      block:x-1) rm -f "\{state_dir}/x-1" ;;
-    $|      block:watch-1) rm -f "\{state_dir}/watch-1" ;;
-    $|      block:dead-1) rm -f "\{state_dir}/dead-1" ;;
-    $|      block:legacy-1) rm -f "\{state_dir}/legacy-1" ;;
-    $|      block:alive-1) rm -f "\{state_dir}/alive-1" ;;
-    $|    esac
+    $|    echo "$4" >> "\{close_log}"
+    $|    rm -f "\{state_dir}"/*/"${4#block:}"
     $|    exit 0
     $|    ;;
     $|  "session kill")
@@ -964,8 +941,8 @@ async test "stale run markers are swept and empty checkout sessions are deleted"
     assert_eq((cl, el), (0, ""))
     assert_eq(@json.parse(ol), {
       "terminals": [
-        { "handle": "block:watch-1", "title": "watch" },
-        { "handle": "block:x-1", "title": "x#1" },
+        { "handle": "block:watch-1", "title": "watch-1" },
+        { "handle": "block:x-1", "title": "x-1" },
       ],
     })
     assert_false(@fs.exists("\{runs}/block-dead-1"))
