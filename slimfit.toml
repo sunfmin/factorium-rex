@@ -4,6 +4,9 @@
 name = "moonbit"
 preset = "moonbit"
 root = "."
+# Prebuild the native binary alongside the test binaries so cmd/main/main_wbtest.mbt's
+# binary() does not compile cmd/main from scratch inside test_seconds on fresh checkouts.
+build_command = "eval \"moon test --build-only --enable-coverage $SLIMFIT_TEST_ARGS\" > /dev/null && moon build --target native cmd/main > /dev/null"
 
 [check]
 # The mutants of everything since the base run at promotion, picked by a

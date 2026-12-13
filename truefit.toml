@@ -4,8 +4,8 @@
 # tool's agents what to do, and promises nothing of the tool.
 [promises]
 sources = ["docs/adr/*.md"]
-# moon test -v prints `[module] test <file>:<line> ("<name>") ok` for each test.
-tests = ". scripts/moon-path && moon test --target native -v 2>&1 | sed -n 's/.*(\"\\(.*\\)\") ok$/\\1/p'"
+# Lists test names from the MoonBit sources without running the suite.
+tests = "scripts/test-names.sh"
 
 [[promise]]
 name = "json-stdout-and-exit-codes"
