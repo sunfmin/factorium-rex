@@ -195,6 +195,16 @@ test "program_status_state reads root OSC 7501 state" {
     ],
   }
   assert_eq(@core.program_status_state(nested), Some("idle"))
+  // Without a root record, falls back to the first record's state (or None).
+  let sub_only : Json = {
+    "records": [
+      { "id": "sub1", "state": "blocked" },
+      { "id": "sub2", "state": "idle" },
+    ],
+  }
+  assert_eq(@core.program_status_state(sub_only), Some("blocked"))
+  assert_eq(@core.program_status_state({ "records": [{ "id": "sub1" }] }), None)
+  assert_eq(@core.program_status_state({ "records": [Json::null()] }), None)
 }
 
 ///|
