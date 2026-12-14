@@ -149,6 +149,12 @@
       "mutant": "service/service.mbt: replace true with false in sweep_stale_runs [m-e53627d7be859ed0]",
       "hash": "8be95e5d2ca9a424",
       "reason": "allow_missing=true vs false is inside catch { _ => () }, which discards every error including missing-file ENOENT, so no input can distinguish them"
+    },
+    {
+      "suite": "moonbit",
+      "mutant": "help/request.mbt: replace word == \"\" with false in pascal [m-dd9f7dfd12e9983c]",
+      "hash": "7b05cf59ee5a6f12",
+      "reason": "Equivalent: an empty word slices to \"\" by word[:1] and word[1:] as well (measured: pascal(\"a--b-\") is \"AB\" without the branch), so no input tells them apart; the file is tide-cli skeleton code, kept as generated"
     }
   ],
   "kept_levels": [

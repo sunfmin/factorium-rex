@@ -61,3 +61,13 @@ test "an argument without help is a fault, the tool's or its command's" {
   assert_true(faults.contains("`--fast` of `tool go` has no help"))
   assert_true(faults.contains("`--loud` of `tool` has no help"))
 }
+
+///|
+test "an option's default is shown, and an empty one is not" {
+  let page = tool(cmd_args=[
+    @help.Arg::option("size", help="Its size.", default="7"),
+    @help.Arg::option("name", help="Its name.", default=""),
+  ]).command_help("go")
+  assert_true(page.contains("  - Default: `7`\n"))
+  assert_false(page.contains("  - Default: ``"))
+}
