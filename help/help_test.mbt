@@ -1,0 +1,30 @@
+///|
+/// A one-command tool, for the manual's topics and faults.
+priv enum Cmd {
+  Go(Array[@help.Arg])
+}
+
+///|
+impl @help.Command for Cmd with fn help(self) {
+  match self {
+    Go(args) => @help.CommandHelp::new("go", group="Run", text="Goes.", args~)
+  }
+}
+
+///|
+fn tool(
+  args~ : Array[@help.Arg] = [],
+  cmd_args~ : Array[@help.Arg] = [],
+) -> @help.Help[Cmd] {
+  @help.Help::new("tool", text="Does things.", args~, commands=[Go(cmd_args)])
+}
+
+///|
+test "a topic is a line of the index under Topics, after the commands" {
+  let index = tool()
+    .topic(@help.Topic::new("words", "Terms live in one place. More here."))
+    .index()
+  let topics = index.find("\n## Topics\n\n").unwrap()
+  assert_true(index.find("\n## Commands\n").unwrap() < topics)
+  assert_true(index.contains("- `tool help words`: Terms live in one place.\n"))
+}
