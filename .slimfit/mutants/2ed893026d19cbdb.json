@@ -1,0 +1,22 @@
+{
+  "tree": "0d563b42d605f87f660329f028419348bec84422+53d7fca96abf1fd4",
+  "picker": "codex:01a27443-ceb1-79f2-89fb-7c29f114fa38:default",
+  "author": "claude-code:baf47ecc-5b3c-5fc0-b861-0555b295da80:opus",
+  "picks": {
+    "moonbit": [
+      {
+        "name": "service/service.mbt:584:6: replace !exists with false in uncommitted [m-24d5238fa510dce2]",
+        "why": "Both removal attempts start with the worktree present, so they may miss a retry failing when Git is asked to inspect a path that is already gone.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "service/service.mbt:583:46: replace false with true in uncommitted [m-52abc99b7157cb70]",
+        "why": "The dirty-worktree test uses an accessible path, so it never exercises whether a filesystem existence-check error skips Git status.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      }
+    ]
+  },
+  "added_lines": 55
+}

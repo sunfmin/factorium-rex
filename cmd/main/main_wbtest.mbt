@@ -1990,3 +1990,54 @@ async test "worktree --help says remove refuses uncommitted changes and --force 
   )
   assert_true(out.contains("--force"), msg=out)
 }
+
+///|
+async test "worktree remove of a worktree whose directory is already gone finishes the removal" {
+  let exe = binary()
+  let (dir, script, repo, wt_root) = fake_env("wt-gone")
+  let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
+  let (c1, o1, e1) = run(
+    [
+      "worktree", "create", "--repo", repo, "--name", "gone", "--branch", "wt-gone",
+      "--rev", "HEAD",
+    ],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((c1, e1), (0, ""))
+  let a1 : @core.Answer = @json.from_json(@json.parse(o1))
+  guard a1 is WorktreeCreated(path=wt) else {
+    fail("expected WorktreeCreated, got \{o1}")
+  }
+  @fs.remove(wt, recursive=true)
+
+  // No `--force`: a tree already gone has nothing uncommitted to keep.
+  let (c2, o2, e2) = run(
+    ["worktree", "remove", "--path", wt],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((c2, e2), (0, ""), msg=o2)
+  assert_eq(@json.parse(o2), { "ok": true })
+  assert_eq(@fs.readdir("\{wt_root}/.meta").length(), 0)
+
+  @fs.remove(dir, recursive=true, allow_missing=true)
+}
+
+///|
+async test "worktree remove of a path whose existence cannot be read is not refused" {
+  let exe = binary()
+  let (dir, script, repo, wt_root) = fake_env("wt-notdir")
+  let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
+  // Under a regular file, so reading whether it exists fails (ENOTDIR).
+  let (c, o, e) = run(
+    ["worktree", "remove", "--path", "\{repo}/README.md/wt"],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((c, e), (0, ""), msg=o)
+  assert_eq(@json.parse(o), { "ok": true })
+  assert_true(@fs.exists("\{repo}/README.md"))
+
+  @fs.remove(dir, recursive=true, allow_missing=true)
+}
