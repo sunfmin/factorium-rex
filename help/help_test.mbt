@@ -432,3 +432,34 @@ test "Fields decodes verb, need, or, optional and reports missing, bad verb, and
     ),
   )
 }
+
+///|
+test "parse refuses unlisted positional and option values and argparse failures" {
+  let help = req_tool([
+    Req("work", [
+      @help.Arg::positional("verb", help="Action.", values=[
+        ("start", "Starts."),
+        ("stop", "Stops."),
+      ]),
+      @help.Arg::option("mode", help="Mode.", values=[
+        ("fast", "Fast."),
+        ("slow", "Slow."),
+      ]),
+    ]),
+  ])
+  match help.parse(["work", "bogus", "--mode", "bad"]) {
+    @help.Refused(why) =>
+      assert_eq(
+        why, "`<verb>` takes `start`, `stop`, not `bogus`; `--mode` takes `fast`, `slow`, not `bad`",
+      )
+    _ => fail("expected Refused")
+  }
+  match help.parse(["nosuch"]) {
+    @help.Refused(why) => {
+      assert_false(why.has_prefix("error: "))
+      assert_true(why.contains("nosuch"))
+      assert_true(why.has_suffix("; run `tool --help`"))
+    }
+    _ => fail("expected Refused")
+  }
+}
