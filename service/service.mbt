@@ -577,7 +577,39 @@ async fn clear_worktree_terminals(path : String) -> Result[Unit, String] {
 }
 
 ///|
-async fn handle_worktree_remove(path : String) -> @core.Answer {
+/// The files `git status --porcelain` names in the worktree at `path`; none
+/// when the path is gone, so a remove that finishes a removal goes on.
+async fn uncommitted(path : String) -> Result[Array[String], String] {
+  let exists = @fs.exists(path) catch { _ => false }
+  if !exists {
+    return Ok([])
+  }
+  match run_cmd(git_bin(), ["-C", path, "status", "--porcelain"]) {
+    Ok(o) if o.exit_code == 0 =>
+      Ok(
+        o.stdout
+        .split("\n")
+        .filter(line => line.length() > 3)
+        .map(line => line[3:].to_owned())
+        .collect(),
+      )
+    Ok(o) =>
+      Err(
+        "git status \{path} exited \{o.exit_code}: \{o.stderr.trim()}; pass `--force` to remove it unread",
+      )
+    Err(e) => Err(e)
+  }
+}
+
+///|
+async fn handle_worktree_remove(path : String, force~ : Bool) -> @core.Answer {
+  if !force {
+    match uncommitted(path) {
+      Ok([]) => ()
+      Ok(files) => return @core.Answer::dirty(path, files)
+      Err(e) => return @core.Answer::backend(e)
+    }
+  }
   let _ = clear_worktree_terminals(path)
   let metas = read_all_meta()
   let mut repo = ""
@@ -1074,7 +1106,7 @@ pub async fn handle(request : @core.Request) -> @core.Answer {
     WorktreeList => handle_worktree_list()
     WorktreeSet(path~, name~, comment~) =>
       handle_worktree_set(path, name, comment)
-    WorktreeRemove(path~) => handle_worktree_remove(path)
+    WorktreeRemove(path~, force~) => handle_worktree_remove(path, force~)
     WorktreeClear(path~) =>
       match clear_worktree_terminals(path) {
         Ok(_) => @core.Answer::Ok

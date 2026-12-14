@@ -28,8 +28,9 @@ pub(all) enum Request {
   WorktreeList
   /// `factorium-rex worktree set`.
   WorktreeSet(path~ : String, name~ : String?, comment~ : String?)
-  /// `factorium-rex worktree remove`.
-  WorktreeRemove(path~ : String)
+  /// `factorium-rex worktree remove`: `force` removes it even with
+  /// uncommitted changes.
+  WorktreeRemove(path~ : String, force~ : Bool)
   /// `factorium-rex worktree clear`.
   WorktreeClear(path~ : String)
   /// `factorium-rex terminal open`.
@@ -96,12 +97,14 @@ pub(all) enum Refusal {
   Usage
   /// An underlying `rex` or `git` command failed.
   Backend
+  /// The worktree holds uncommitted changes, which removing it would lose.
+  Dirty
 }
 
 ///|
 /// Every refusal, in the order the manual lists them.
 pub fn Refusal::all() -> Array[Refusal] {
-  [Usage, Backend]
+  [Usage, Backend, Dirty]
 }
 
 ///|
@@ -109,6 +112,7 @@ pub impl @help.Table for Refusal with fn code(self) {
   match self {
     Usage => "usage"
     Backend => "backend"
+    Dirty => "dirty"
   }
 }
 
@@ -119,6 +123,8 @@ pub impl @help.Table for Refusal with fn help(self) {
       "The arguments do not parse: the message names what is wrong, and the command's `--help` says what it takes."
     Backend =>
       "An underlying `rex` or `git` command failed: check `factorium-rex doctor`."
+    Dirty =>
+      "`worktree remove` found uncommitted changes in the worktree: the message names each file; commit or move them, or pass `--force` to discard them."
   }
 }
 
@@ -194,6 +200,7 @@ pub fn Refusal::exit_code(
   match self {
     Usage => ExitCode::new(2)
     Backend => ExitCode::new(1)
+    Dirty => ExitCode::new(3)
   }
 }
 
@@ -214,6 +221,16 @@ pub fn Answer::backend(message : String) -> Answer {
     Backend,
     message,
     "ensure Rex server and `git` are reachable; run `\{binary} doctor`",
+  )
+}
+
+///|
+/// The answer when `worktree remove` finds `files` uncommitted at `path`.
+pub fn Answer::dirty(path : String, files : Array[String]) -> Answer {
+  Answer::refuse(
+    Dirty,
+    "\{path} has uncommitted changes: \{files.join(", ")}",
+    "commit or move them, then remove it again; or run `\{binary} worktree remove --path \{path} --force` to discard them",
   )
 }
 

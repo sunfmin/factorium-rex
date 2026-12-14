@@ -1906,3 +1906,67 @@ async test "terminal --help documents one session, window per group, and split p
 test "the manual is whole" {
   @help.check(manual())
 }
+
+///|
+async test "worktree remove refuses uncommitted changes, naming them; --force removes" {
+  let exe = binary()
+  let (dir, script, repo, wt_root) = fake_env("wt-dirty")
+  let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
+  let (c1, o1, e1) = run(
+    [
+      "worktree", "create", "--repo", repo, "--name", "dirty", "--branch", "wt-dirty",
+      "--rev", "HEAD",
+    ],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((c1, e1), (0, ""))
+  let a1 : @core.Answer = @json.from_json(@json.parse(o1))
+  guard a1 is WorktreeCreated(path=wt) else {
+    fail("expected WorktreeCreated, got \{o1}")
+  }
+  @fs.write_text("\{wt}/README.md", "changed\n", create_mode=CreateOrTruncate)
+  @fs.write_text("\{wt}/new.txt", "new\n", create_mode=CreateOrTruncate)
+
+  // 1. Refused while it holds a modified and an untracked file: both named, the tree kept.
+  let (c2, o2, e2) = run(
+    ["worktree", "remove", "--path", wt],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((c2, e2), (3, ""))
+  let refused : @core.Answer = @json.from_json(@json.parse(o2))
+  guard refused is Refused(faults~, ..) && faults.length() == 1 else {
+    fail("expected Refused, got \{o2}")
+  }
+  assert_eq(faults[0].code, Dirty)
+  assert_true(faults[0].message.contains("README.md"), msg=o2)
+  assert_true(faults[0].message.contains("new.txt"), msg=o2)
+  assert_true(faults[0].fix.contains("--force"), msg=o2)
+  assert_true(@fs.exists("\{wt}/new.txt"))
+  assert_eq(@fs.readdir("\{wt_root}/.meta").length(), 1)
+
+  // 2. `--force` removes it anyway.
+  let (c3, o3, e3) = run(
+    ["worktree", "remove", "--path", wt, "--force"],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((c3, e3), (0, ""))
+  assert_eq(@json.parse(o3), { "ok": true })
+  assert_false(@fs.exists(wt))
+  assert_eq(@fs.readdir("\{wt_root}/.meta").length(), 0)
+
+  @fs.remove(dir, recursive=true, allow_missing=true)
+}
+
+///|
+async test "worktree --help says remove refuses uncommitted changes and --force removes them" {
+  let (code, out, err) = run(["worktree", "--help"])
+  assert_eq((code, err), (0, ""))
+  assert_true(
+    out.contains("refuses a worktree with uncommitted changes"),
+    msg=out,
+  )
+  assert_true(out.contains("--force"), msg=out)
+}
