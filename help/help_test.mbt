@@ -61,3 +61,186 @@ test "an argument without help is a fault, the tool's or its command's" {
   assert_true(faults.contains("`--fast` of `tool go` has no help"))
   assert_true(faults.contains("`--loud` of `tool` has no help"))
 }
+
+///|
+test "argument help prints a nonempty default and omits an empty one" {
+  let help = tool(cmd_args=[
+    @help.Arg::option("port", help="Port.", default="8080"),
+    @help.Arg::option("tag", help="Tag.", default=""),
+  ])
+  let text = help.command_help("go")
+  assert_true(text.contains("  - Default: `8080`\n"))
+  assert_false(text.contains("  - Default: ``\n"))
+}
+
+///|
+priv enum ReqCmd {
+  Req(String, Array[@help.Arg])
+}
+
+///|
+impl @help.Command for ReqCmd with fn help(self) {
+  match self {
+    Req(name, args) =>
+      @help.CommandHelp::new(
+        name,
+        group="Run",
+        text="Runs.",
+        args~,
+        request=true,
+      )
+  }
+}
+
+///|
+fn req_tool(commands : Array[ReqCmd]) -> @help.Help[ReqCmd] {
+  @help.Help::new("tool", text="Does things.", commands~)
+}
+
+///|
+test "request includes shared and verb-specific fields and drops empty values" {
+  let help = req_tool([
+    Req("work", [
+      @help.Arg::positional("verb", help="Action.", values=[
+        ("start", "Starts it."),
+        ("stop", "Stops it."),
+      ]),
+      @help.Arg::option("host", help="Host.", field=Text),
+      @help.Arg::option("port", help="Port.", field=Whole, verbs=["start"]),
+      @help.Arg::option("note", help="Note.", field=Optional(Text), verbs=[
+        "start",
+      ]),
+    ]),
+  ])
+  match
+    help.parse(["work", "start", "--host", "box", "--port", "80", "--note", ""]) {
+    @help.Run(cmd, matches) =>
+      assert_eq(
+        help.request(cmd, matches),
+        Ok(
+          @help.tagged(
+            "work",
+            [
+              ("host", Json::string("box")),
+              ("port", Json::number(80.0)),
+              ("note", Json::null()),
+            ],
+            verb="start",
+          ),
+        ),
+      )
+    _ => fail("expected Run")
+  }
+}
+
+///|
+test "request_source groups each command's verbs with its own help" {
+  let help = req_tool([
+    Req("alpha", [
+      @help.Arg::positional("verb", help="Action.", values=[
+        ("start", "Starts alpha."),
+        ("stop", "Stops alpha."),
+      ]),
+    ]),
+    Req("beta", [
+      @help.Arg::positional("verb", help="Action.", values=[
+        ("ping", "Pings beta."),
+      ]),
+    ]),
+    Req("dry--run", []),
+  ])
+  let src = help.request_source(rewrite="tool")
+  assert_true(
+    src.contains(
+      "pub(all) enum AlphaVerb {\n  /// `alpha start`: Starts alpha.\n  Start\n  /// `alpha stop`: Stops alpha.\n  Stop\n}\n",
+    ),
+  )
+  assert_true(
+    src.contains(
+      "pub(all) enum BetaVerb {\n  /// `beta ping`: Pings beta.\n  Ping\n}\n",
+    ),
+  )
+  assert_true(src.contains("  DryRun\n"))
+}
+
+///|
+#derive(Eq, Debug)
+priv struct SimpleReq {
+  command : String
+}
+
+///|
+impl @json.FromJson for SimpleReq with fn from_json(json, path) {
+  let fields = @help.Fields::new(json, path)
+  let command = fields.command()
+  fields.end()
+  { command, }
+}
+
+///|
+test "Fields::end accepts read keys and rejects an extra key" {
+  let ok : SimpleReq = @json.from_json(
+    Json::object({ "command": Json::string("go") }),
+  )
+  assert_eq(ok, { command: "go", })
+  let rejected = try {
+    let _ : SimpleReq = @json.from_json(
+      Json::object({
+        "command": Json::string("go"),
+        "extra": Json::string("nope"),
+      }),
+    )
+    false
+  } catch {
+    _ => true
+  }
+  assert_true(rejected)
+}
+
+///|
+test "shared and verb-specific fields claiming the same key is a fault" {
+  let bad = req_tool([
+    Req("work", [
+      @help.Arg::positional("verb", help="Action.", values=[
+        ("start", "Starts it."),
+        ("stop", "Stops it."),
+      ]),
+      @help.Arg::option("host", help="Shared host.", field=Text),
+      @help.Arg::option("target", help="Verb host.", key="host", field=Text, verbs=[
+        "start",
+      ]),
+    ]),
+  ])
+  let faults = try {
+    @help.check(bad)
+    []
+  } catch {
+    @help.Faults(faults) => faults
+  }
+  assert_true(
+    faults.contains("`--target <target>` of `tool work`: a second field `host`"),
+  )
+  let good = req_tool([
+    Req("work", [
+      @help.Arg::positional("verb", help="Action.", values=[
+        ("start", "Starts it."),
+        ("stop", "Stops it."),
+      ]),
+      @help.Arg::option(
+        "start-host",
+        help="Start host.",
+        key="host",
+        field=Text,
+        verbs=["start"],
+      ),
+      @help.Arg::option(
+        "stop-host",
+        help="Stop host.",
+        key="host",
+        field=Text,
+        verbs=["stop"],
+      ),
+    ]),
+  ])
+  @help.check(good)
+}

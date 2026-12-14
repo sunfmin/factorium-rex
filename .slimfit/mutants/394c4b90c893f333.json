@@ -1,0 +1,40 @@
+{
+  "tree": "76eea6cbe117572d894dee1c3adf756b9f5db960+a09715d5f9caf0a9",
+  "picker": "codex:01a275a2-9b9a-7ff3-b7fd-07eec40c8fff:default",
+  "author": "agy:4fcf6ea5-1c76-5562-afef-0da8427ebf4a:default",
+  "picks": {
+    "moonbit": [
+      {
+        "name": "help/help.mbt:440:48: replace != with == in Help::arguments [m-963529eb5f03adfa]",
+        "why": "The help tests shown never compare how empty and nonempty defaults appear in argument help.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "help/request.mbt:84:39: replace || with && in fields_of [m-49f3dd45f3dc9a2c]",
+        "why": "This drops both shared and verb-specific fields from requests with a verb, a combination the added tests never exercise.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "help/request.mbt:303:26: replace == with != in Help::request_source [m-d2c9a3a87f294cd2]",
+        "why": "This puts verbs in the wrong generated enums, which checks of the rendered manual can miss.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "help/request.mbt:465:8: replace !self.read.contains(key) with false in Fields::end [m-7d5b2f5c94c687e3]",
+        "why": "Accepting a valid request with an extra JSON key can slip past successful decoding tests.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "help/request.mbt:577:10: replace key == arg.key && ( arg.verbs.is_empty() || verbs_other.is_empty() || arg.verbs.iter().any(v => verbs_other.contains(v)) ) with false in field_faults [m-a352c6673b6c90c0]",
+        "why": "The added fault test checks missing help text, so it can pass even if a shared field and a verb-specific field can claim the same key.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      }
+    ]
+  },
+  "added_lines": 503
+}
