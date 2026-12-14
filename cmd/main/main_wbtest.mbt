@@ -1957,6 +1957,26 @@ async test "worktree remove refuses uncommitted changes, naming them; --force re
   assert_false(@fs.exists(wt))
   assert_eq(@fs.readdir("\{wt_root}/.meta").length(), 0)
 
+  // 3. Removing a path that is already gone succeeds without `--force`.
+  let (c4, o4, e4) = run(
+    ["worktree", "remove", "--path", wt],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((c4, e4), (0, ""))
+  assert_eq(@json.parse(o4), { "ok": true })
+
+  // 4. Removing an unstatable path (ENOTDIR from `@fs.exists`) also skips `git status`.
+  let not_a_dir = "\{dir}/not-a-dir"
+  @fs.write_text(not_a_dir, "file", create_mode=CreateOrTruncate)
+  let (c5, o5, e5) = run(
+    ["worktree", "remove", "--path", "\{not_a_dir}/child"],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((c5, e5), (0, ""))
+  assert_eq(@json.parse(o5), { "ok": true })
+
   @fs.remove(dir, recursive=true, allow_missing=true)
 }
 
