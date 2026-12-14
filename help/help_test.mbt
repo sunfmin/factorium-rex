@@ -46,3 +46,18 @@ test "a topic is a page of the manual under Topics, after the commands" {
 test "a manual with no topic has no Topics heading" {
   assert_false(tool().manual().contains("## Topics"))
 }
+
+///|
+test "an argument without help is a fault, the tool's or its command's" {
+  let help = tool(args=[@help.Arg::flag("loud", help=" ")], cmd_args=[
+    @help.Arg::flag("fast", help=""),
+  ])
+  let faults = try {
+    @help.check(help)
+    []
+  } catch {
+    @help.Faults(faults) => faults
+  }
+  assert_true(faults.contains("`--fast` of `tool go` has no help"))
+  assert_true(faults.contains("`--loud` of `tool` has no help"))
+}
