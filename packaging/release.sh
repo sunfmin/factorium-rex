@@ -23,7 +23,9 @@
 #                             check it is arm64 and `<name> --version` says
 #                             it: <outdir> holds `<name>` and the formula
 #                             `<name>.rb`, its url and sha256 left as @URL@
-#                             and @SHA256@ for the tap to fill in. Signs
+#                             and @SHA256@ for the tap to fill in, its desc
+#                             moon.mod's description, refused unless it keeps
+#                             the desc rules (description below). Signs
 #                             nothing, needs no secret.
 #   release.sh binary <vX.Y.Z[-pre]> <outdir>
 #                             build's binary alone, on any host moon runs on
@@ -138,20 +140,49 @@ binary() {
     }
 }
 
+# description: moon.mod's `description`, the formula's desc, its one home;
+# refused, naming the rule it breaks, when it is empty, over Homebrew's 80
+# characters, starts with the tool's name, says `binary` or `parses a
+# command`, or ends with a period. Read before anything is built.
+description() {
+    desc=$(sed -n 's/^description = "\(.*\)"$/\1/p' moon.mod)
+    lower=$(printf '%s\n' "$desc" | tr '[:upper:]' '[:lower:]')
+    broken=
+    if [ -z "$desc" ]; then
+        broken="it is empty"
+    elif [ "${#desc}" -gt 80 ]; then
+        broken="it is ${#desc} characters, over 80"
+    else
+        case $lower in
+        "$NAME"*) broken="it starts with the tool's name" ;;
+        *binary*) broken="it says 'binary'" ;;
+        *"parses a command"*) broken="it says 'parses a command'" ;;
+        *.) broken="it ends with a period" ;;
+        esac
+    fi
+    [ -z "$broken" ] || {
+        echo "release: moon.mod's description '$desc' is refused as the formula's desc: $broken. Say in English what the tool does for an agent, in at most 80 characters, not starting with its name, without implementation words, with no closing period." >&2
+        exit 1
+    }
+}
+
 # build <release or empty> <outdir>: the macOS arm64 binary and the formula
 # in <outdir>; answers (in $version) the version the binary says. An empty
-# release builds the development form.
+# release builds the development form. The formula carries `# audience:
+# agent` exactly when the repo holds the tool's skill, skills/<name>/SKILL.md.
 build() {
+    description
+    audience=
+    [ ! -f "skills/$NAME/SKILL.md" ] || audience='
+  # audience: agent'
     binary "$1" "$2"
     archs=$(lipo -archs "$bin")
     [ "$archs" = "$ARCHS" ] || {
         echo "release: $bin holds '$archs', not '$ARCHS'" >&2
         exit 1
     }
-    desc=$(sed -n 's/^description = "\(.*\)"$/\1/p' moon.mod)
-    [ -n "$desc" ] || desc=$NAME
     cat >"$2/$NAME.rb" <<FORMULA
-class $CLASS < Formula
+class $CLASS < Formula$audience
   desc "$desc"
   homepage "$REPO"
   url "@URL@"
