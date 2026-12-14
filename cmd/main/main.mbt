@@ -41,7 +41,7 @@ impl @help.Command for Command with fn help(self) {
             ("list", "Lists every worktree managed by `factorium-rex`."),
             ("set", "Updates `--name` and/or `--comment` metadata on `--path`."),
             (
-              "remove", "Closes terminals in `--path` and removes the git worktree.",
+              "remove", "Closes terminals in `--path` and removes the git worktree. It refuses a worktree with uncommitted changes (`git status --porcelain` not empty), naming each file, and keeps it; `--force` removes it anyway.",
             ),
             ("clear", "Closes every Rex terminal whose cwd is inside `--path`."),
           ]),
@@ -74,6 +74,10 @@ impl @help.Command for Command with fn help(self) {
             "path",
             help="Worktree path (for `set`, `remove`, `clear`).",
             value_name="PATH",
+          ),
+          @help.Arg::flag(
+            "force",
+            help="Removes the worktree even with uncommitted changes, discarding them (for `remove`).",
           ),
         ],
       )
@@ -291,7 +295,12 @@ fn parse_worktree(args : @argparse.Matches) -> Result[@core.Request, String] {
         Ok(v) => v
         Err(e) => return Err(e)
       }
-      Ok(@core.Request::WorktreeRemove(path~))
+      Ok(
+        @core.Request::WorktreeRemove(
+          path~,
+          force=args.flags.get("force").unwrap_or(false),
+        ),
+      )
     }
     "clear" => {
       let path = match required(args, "path", "worktree clear") {

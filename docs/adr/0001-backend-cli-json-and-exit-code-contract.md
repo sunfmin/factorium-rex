@@ -6,9 +6,9 @@
 
 ## Decision
 
-Every operational command prints a single untagged JSON object on stdout and derives its exit code from `Answer::exit_code`: 0 on success, 2 on a `usage` refusal, and 1 on a `backend` refusal.
+Every operational command prints a single untagged JSON object on stdout and derives its exit code from `Answer::exit_code`: 0 on success, 2 on a `usage` refusal, 1 on a `backend` refusal, and 3 on a `dirty` refusal.
 
-A refusal emits `{"error", "faults"}` where each fault names its `code` (`usage` or `backend`), `message`, and `fix`.
+A refusal emits `{"error", "faults"}` where each fault names its `code` (`usage`, `backend` or `dirty`), `message`, and `fix`.
 
 `ExitCode::new` requires codes in `0..=125` (checked by `moon prove`), so backend exit codes never collide with shell or signal codes (`126+`).
 

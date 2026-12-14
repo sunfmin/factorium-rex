@@ -9,7 +9,7 @@ tests = "scripts/test-names.sh"
 
 [[promise]]
 name = "json-stdout-and-exit-codes"
-says = "Every operational command prints a single untagged JSON object on stdout and derives its exit code from `Answer::exit_code`: 0 on success, 2 on a `usage` refusal, and 1 on a `backend` refusal."
+says = "Every operational command prints a single untagged JSON object on stdout and derives its exit code from `Answer::exit_code`: 0 on success, 2 on a `usage` refusal, 1 on a `backend` refusal, and 3 on a `dirty` refusal."
 source = "docs/adr/0001-backend-cli-json-and-exit-code-contract.md:9"
 check = [
   "test exit codes and helpers",
@@ -136,3 +136,12 @@ check = [
 ]
 why = "Each terminal deliver invocation runs sequentially in one process (interrupt, chunked send, pause, Enter, status poll) with no concurrent interleaving."
 why_forever = true
+
+[[promise]]
+name = "remove-keeps-uncommitted-work"
+says = "`worktree remove` refuses a worktree whose `git status --porcelain` is not empty with a `dirty` refusal (exit 3) naming each file, and keeps the worktree, its terminals and its meta record; `--force` removes it anyway."
+source = "docs/adr/0004-worktree-remove-keeps-uncommitted-work.md:9"
+check = [
+  "test worktree remove refuses uncommitted changes, naming them; --force removes",
+  "test worktree --help says remove refuses uncommitted changes and --force removes them",
+]
