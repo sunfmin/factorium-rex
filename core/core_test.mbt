@@ -3,6 +3,25 @@ test "exit codes and helpers" {
   assert_eq(@core.Answer::Ok.exit_code().get(), 0)
   assert_eq(@core.Answer::usage("bad").exit_code().get(), 2)
   assert_eq(@core.Answer::backend("boom").exit_code().get(), 1)
+  let dirty = @core.Answer::dirty("/tmp/wt", ["a.txt", "b.txt"])
+  assert_eq(dirty.exit_code().get(), 3)
+  assert_eq(
+    ToJson::to_json(dirty),
+    Json::object({
+      "error": Json::string("/tmp/wt has uncommitted changes: a.txt, b.txt"),
+      "faults": Json::array([
+        Json::object({
+          "code": Json::string("dirty"),
+          "message": Json::string(
+            "/tmp/wt has uncommitted changes: a.txt, b.txt",
+          ),
+          "fix": Json::string(
+            "commit or move them, then remove it again; or run `factorium-rex worktree remove --path /tmp/wt --force` to discard them",
+          ),
+        }),
+      ]),
+    }),
+  )
   assert_eq(@core.parse_positive("", 42), Some(42))
   assert_eq(@core.parse_positive("1", 42), Some(1))
   assert_eq(@core.parse_positive("2147483647", 42), Some(2147483647))

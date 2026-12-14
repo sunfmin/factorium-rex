@@ -1,0 +1,29 @@
+{
+  "tip": "76eea6cbe117572d894dee1c3adf756b9f5db960",
+  "from": "aa4aa211b545c235cf47a74e48d656d026fafc2b",
+  "pool": 69,
+  "drawn": {
+    "moonbit": [
+      {
+        "name": "help/request.mbt:579:32: replace || with && in field_faults [m-4b4cac02a6cb34e9]",
+        "outcome": "survived"
+      },
+      {
+        "name": "help/request.mbt:44:8: replace word == \"\" with false in pascal [m-dd9f7dfd12e9983c]",
+        "outcome": "survived"
+      },
+      {
+        "name": "help/request.mbt:338:6: replace verb is Some(verb) with false in tagged [m-c9871707894cf4a2]",
+        "outcome": "unviable"
+      },
+      {
+        "name": "help/request.mbt:493:71: replace != with == in Help::request [m-3a5e90e8fc7b9507]",
+        "outcome": "survived"
+      },
+      {
+        "name": "help/request.mbt:304:57: replace == with != in Help::request_source [m-431362cb6560b2b2]",
+        "outcome": "survived"
+      }
+    ]
+  }
+}
