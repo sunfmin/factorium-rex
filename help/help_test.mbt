@@ -522,3 +522,49 @@ test "request decodes optional, list, default fallback, and refuses missing or n
     _ => fail("expected Run")
   }
 }
+
+///|
+priv enum SampleCode {
+  Good
+  Blank
+}
+
+///|
+impl @help.Table for SampleCode with fn code(self) {
+  match self {
+    Good => "good"
+    Blank => "blank"
+  }
+}
+
+///|
+impl @help.Table for SampleCode with fn help(self) {
+  match self {
+    Good => "Explained."
+    Blank => "   "
+  }
+}
+
+///|
+test "check reports empty table code help and invalid topic names or openings" {
+  let bad = tool()
+    .table("codes", [Good, Blank])
+    .topic(@help.Topic::new("all", "Reserved name."))
+    .topic(@help.Topic::new("dup", "First copy."))
+    .topic(@help.Topic::new("dup", "Second copy."))
+    .topic(@help.Topic::new("nosent", "- Not a sentence"))
+  let faults = try {
+    @help.check(bad)
+    []
+  } catch {
+    @help.Faults(faults) => faults
+  }
+  assert_eq(faults, [
+    "the code `blank` has no help", "a topic is named `all`, which `tool help all` answers with the whole manual",
+    "two topics are named `dup`", "topic `nosent` does not open with a sentence",
+  ])
+  let good = tool()
+    .table("codes", [Good])
+    .topic(@help.Topic::new("notes", "Opens with a sentence."))
+  @help.check(good)
+}
