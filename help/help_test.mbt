@@ -463,3 +463,62 @@ test "parse refuses unlisted positional and option values and argparse failures"
     _ => fail("expected Refused")
   }
 }
+
+///|
+test "request decodes optional, list, default fallback, and refuses missing or non-whole values" {
+  let help = req_tool([
+    Req("run", [
+      @help.Arg::positional("id", help="Target id.", required=false, field=Text),
+      @help.Arg::option("host", help="Host.", value_name="HOST", field=Text),
+      @help.Arg::option("retries", help="Retries.", default="3", field=Whole),
+      @help.Arg::option("max", help="Max.", field=Optional(Whole)),
+      @help.Arg::option(
+        "port",
+        help="Ports.",
+        repeatable=true,
+        field=List(Whole),
+      ),
+    ]),
+  ])
+  match
+    help.parse([
+      "run", "item-1", "--host", "box", "--retries", "", "--max", "5", "--port",
+      "80", "--port", "443",
+    ]) {
+    @help.Run(cmd, matches) =>
+      assert_eq(
+        help.request(cmd, matches),
+        Ok(
+          @help.tagged("run", [
+            ("id", Json::string("item-1")),
+            ("host", Json::string("box")),
+            ("retries", Json::number(3.0)),
+            ("max", Json::number(5.0)),
+            ("port", Json::array([Json::number(80.0), Json::number(443.0)])),
+          ]),
+        ),
+      )
+    _ => fail("expected Run")
+  }
+  match help.parse(["run", "item-1", "--host", "box", "--port", "bad"]) {
+    @help.Run(cmd, matches) =>
+      assert_eq(
+        help.request(cmd, matches),
+        Err("`--port` is a whole number, not `bad`"),
+      )
+    _ => fail("expected Run")
+  }
+  match help.parse(["run", "item-1"]) {
+    @help.Run(cmd, matches) =>
+      assert_eq(
+        help.request(cmd, matches),
+        Err("`tool run` takes `--host <HOST>`"),
+      )
+    _ => fail("expected Run")
+  }
+  match help.parse(["run", "--host", "box"]) {
+    @help.Run(cmd, matches) =>
+      assert_eq(help.request(cmd, matches), Err("`tool run` takes `<id>`"))
+    _ => fail("expected Run")
+  }
+}
