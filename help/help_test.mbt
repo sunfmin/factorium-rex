@@ -568,3 +568,94 @@ test "check reports empty table code help and invalid topic names or openings" {
     .topic(@help.Topic::new("notes", "Opens with a sentence."))
   @help.check(good)
 }
+
+///|
+test "request_source emits field types, defaults, and nullable JSON codecs" {
+  let help = req_tool([
+    Req("sync", [
+      @help.Arg::option("host", help="Host.", field=Text),
+      @help.Arg::option("tag", help="Tag.", default="main", field=Text),
+      @help.Arg::option("retries", help="Retries.", default="3", field=Whole),
+      @help.Arg::flag("dry-run", help="Dry run.", field=Switch),
+      @help.Arg::option("mode", help="Mode.", field=Code("Mode")),
+      @help.Arg::option("note", help="Note.", field=Optional(Text)),
+      @help.Arg::option(
+        "port",
+        help="Ports.",
+        repeatable=true,
+        field=List(Whole),
+      ),
+    ]),
+  ])
+  let src = help.request_source(rewrite="tool")
+  assert_true(
+    src.contains(
+      "Sync(host~ : String, tag~ : String, retries~ : Int32, dry_run~ : Bool, mode~ : Mode, note~ : String?, port~ : Array[Int32])",
+    ),
+  )
+  assert_true(src.contains("host=fields.need(\"host\")"))
+  assert_true(src.contains("tag=fields.or(\"tag\", \"main\")"))
+  assert_true(src.contains("retries=fields.or(\"retries\", 3)"))
+  assert_true(src.contains("dry_run=fields.or(\"dry_run\", false)"))
+  assert_true(src.contains("note=fields.optional(\"note\")"))
+  assert_true(src.contains("(\"note\", @help.nullable(note))"))
+  assert_true(src.contains("(\"port\", ToJson::to_json(port))"))
+}
+
+///|
+priv enum NoReqCmd {
+  HelpLike(Array[@help.Arg])
+}
+
+///|
+impl @help.Command for NoReqCmd with fn help(self) {
+  match self {
+    HelpLike(args) =>
+      @help.CommandHelp::new(
+        "help",
+        group="Help",
+        text="Shows help.",
+        args~,
+        request=false,
+      )
+  }
+}
+
+///|
+test "check reports invalid request field declarations" {
+  let non_request = @help.Help::new("tool", text="Does things.", commands=[
+    HelpLike([@help.Arg::option("host", help="Host.", field=Text)]),
+  ])
+  let non_request_faults = try {
+    @help.check(non_request)
+    []
+  } catch {
+    @help.Faults(faults) => faults
+  }
+  assert_eq(non_request_faults, [
+    "`--host <host>` of `tool help` declares a field, and the command is no request",
+  ])
+  let bad = req_tool([
+    Req("work", [
+      @help.Arg::positional("verb", help="Action.", values=[
+        ("start", "Starts."),
+      ]),
+      @help.Arg::flag("loud", help="Loud.", field=Text),
+      @help.Arg::option("quiet", help="Quiet.", field=Switch),
+      @help.Arg::option("items", help="Items.", field=List(Text)),
+      @help.Arg::option("tag", help="Tag.", key="command", field=Text),
+      @help.Arg::option("host", help="Host.", field=Text, verbs=["ghost"]),
+    ]),
+  ])
+  let faults = try {
+    @help.check(bad)
+    []
+  } catch {
+    @help.Faults(faults) => faults
+  }
+  assert_eq(faults, [
+    "`--loud` of `tool work`: a flag's field, and only a flag's, is `Switch`", "`--quiet <quiet>` of `tool work`: a flag's field, and only a flag's, is `Switch`",
+    "`--items <items>` of `tool work`: a `List` field is a repeatable option's",
+    "`--tag <tag>` of `tool work`: its key `command` is the request's tag", "`--host <host>` of `tool work`: no verb `ghost`; its verbs are `start`",
+  ])
+}
