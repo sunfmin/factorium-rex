@@ -1,0 +1,40 @@
+{
+  "tree": "52decc206d5a4f779f36c56947a9a93baed0360b+635388d3aac35482",
+  "picker": "codex:01a275a3-b9e3-77c3-8e84-f9d33b29118c:default",
+  "author": "claude-code:b5990c74-7de9-5f2c-aa0b-473b85d6dfed:opus",
+  "picks": {
+    "moonbit": [
+      {
+        "name": "help/help.mbt:440:48: replace != with == in Help::arguments [m-963529eb5f03adfa]",
+        "why": "The added help tests never render a defaulted option, so they miss both displaying an empty default and hiding a nonempty one.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "help/request.mbt:84:39: replace || with && in fields_of [m-49f3dd45f3dc9a2c]",
+        "why": "This drops both shared and verb-specific fields from verb requests, a path the added help tests never exercise.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "help/request.mbt:239:22: replace common == \"\" with true in Case::variant [m-00cef087e0c2e7b2]",
+        "why": "The generated JSON match arms lose shared field bindings for commands with verbs, which only a generation fixture with that shape would expose.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "help/request.mbt:465:8: replace !self.read.contains(key) with false in Fields::end [m-7d5b2f5c94c687e3]",
+        "why": "Valid requests still decode, so this can survive unless a test supplies an extra JSON key and checks that it is rejected.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "help/request.mbt:579:32: replace || with && in field_faults [m-4b4cac02a6cb34e9]",
+        "why": "This misses a duplicate key when the field declared later applies to every verb and the earlier field applies to just one.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      }
+    ]
+  },
+  "added_lines": 503
+}

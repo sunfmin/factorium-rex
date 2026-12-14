@@ -1,15 +1,15 @@
 ///|
 /// A tool of one request, `note`, with the verbs `add` and `drop`: `--title`
 /// beside every verb, `--count` (a whole number) of `add` alone, `--key`
-/// of `drop` alone, and `fields` after them.
+/// of `drop` alone, and `fields` after them; `add` is helped by `add`.
 priv enum Req {
-  Note(Array[@help.Arg])
+  Note(Array[@help.Arg], String)
 }
 
 ///|
 impl @help.Command for Req with fn help(self) {
   match self {
-    Note(fields) =>
+    Note(fields, add) =>
       @help.CommandHelp::new(
         "note",
         group="Run",
@@ -17,7 +17,7 @@ impl @help.Command for Req with fn help(self) {
         request=true,
         args=[
           @help.Arg::positional("verb", help="What to do.", required=true, values=[
-            ("add", "Adds a note."),
+            ("add", add),
             ("drop", "Drops a note."),
           ]),
           @help.Arg::option("title", help="Its title.", field=Text),
@@ -32,8 +32,11 @@ impl @help.Command for Req with fn help(self) {
 }
 
 ///|
-fn notes(fields~ : Array[@help.Arg] = []) -> @help.Help[Req] {
-  @help.Help::new("tool", text="Does things.", commands=[Note(fields)])
+fn notes(
+  fields~ : Array[@help.Arg] = [],
+  add~ : String = "Adds a note.",
+) -> @help.Help[Req] {
+  @help.Help::new("tool", text="Does things.", commands=[Note(fields, add)])
 }
 
 ///|
@@ -113,4 +116,49 @@ test "a second field of a key is a fault when either applies to every verb" {
 ///|
 test "fields of different keys are no fault" {
   assert_eq(faults_of(notes()), [])
+}
+
+///|
+/// A request of `command` and an optional `title`, read as the generated
+/// `FromJson` reads one.
+priv struct Titled(String, String?)
+
+///|
+impl @json.FromJson for Titled with fn from_json(json, path) {
+  let fields = @help.Fields::new(json, path)
+  let command = fields.command()
+  let title : String? = fields.optional("title")
+  fields.end()
+  Titled(command, title)
+}
+
+///|
+test "a request's field the reader took is no extra key" {
+  let titled : Titled = @json.from_json({ "command": "note", "title": "hi" })
+  assert_eq(titled.0, "note")
+  assert_eq(titled.1, Some("hi"))
+}
+
+///|
+test "a field of a verb the command lacks is a fault" {
+  let faults = faults_of(
+    notes(fields=[
+      @help.Arg::option("nope", help="None.", field=Text, verbs=["nope"]),
+    ]),
+  )
+  assert_true(faults.iter().any(f => f.contains("no verb `nope`")))
+}
+
+///|
+test "a verb's doc comment wraps at 80 columns" {
+  let add = "Adds a note, " + "and then another word ".repeat(8) + "to end it."
+  let lines = notes(add~)
+    .request_source(rewrite="tool gen")
+    .split("\n")
+    .filter(line => line.contains("///"))
+    .to_array()
+  assert_true(lines.iter().all(line => line.length() <= 80))
+  assert_true(lines.iter().any(line => line.contains("`note add`: Adds")))
+  assert_true(lines.iter().any(line => line.contains("to end it.")))
+  assert_true(lines.filter(line => line.contains("another word")).length() > 1)
 }
