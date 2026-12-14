@@ -1,0 +1,22 @@
+{
+  "tree": "0d563b42d605f87f660329f028419348bec84422+a2f488ef35da12f7",
+  "picker": "codex:01a27440-bd32-7df3-a0d1-5883a5f57ee1:default",
+  "author": "agy:82259a2f-562c-5a9c-87f3-3d788f0fe407:default",
+  "picks": {
+    "moonbit": [
+      {
+        "name": "service/service.mbt:584:6: replace !exists with false in uncommitted [m-24d5238fa510dce2]",
+        "why": "The dirty and forced removals both start with an existing path, leaving the retry after the worktree directory has already disappeared untested.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "service/service.mbt:583:46: replace false with true in uncommitted [m-52abc99b7157cb70]",
+        "why": "The test never makes the filesystem existence check throw, so it would miss a switch from skipping Git status to attempting it after that error.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      }
+    ]
+  },
+  "added_lines": 55
+}
