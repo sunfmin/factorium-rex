@@ -1,0 +1,10 @@
+{
+  "tree": "e2cce55ac186bb1e0e06522fd39beed1fa4b121d+d1fba762150c532c",
+  "lines": 500,
+  "serves": "factorium-rex#4",
+  "considered": "help/request.mbt, help/help.mbt, scripts/scratch-left.sh and scratch/ (tide-cli skeleton 25's files, written by tide-cli upgrade); help/help_test.mbt (the tests tasks 3-5 add)",
+  "reviewer": "codex:01a27586-32b3-70c1-9bba-8a2245d09de3:default",
+  "author": "claude-code:4b28f318-8030-5474-a75b-fd98569a6eda:opus",
+  "cut": "In help/request.mbt, group cases by command and carry each verb’s help text with its case so enum generation can drop the scan of all cases and the second verb lookup. Compute the full field list with fields_of when writing JSON instead of storing it alongside own and common. Have Fields::command and Fields::verb use Fields::take for lookup and read tracking while keeping their current error messages.",
+  "answer": "Not made here: help/request.mbt is tide-cli's skeleton 25 file under its header; an edit in this repo makes it drift-edited (tide-cli doctor's edited rule) and stops tide-cli upgrade rewriting it, undoing this issue's task 7. The same cuts are already filed where the file is written, tide-cli#108 and tide-cli#109; the next upgrade brings them."
+}
