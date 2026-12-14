@@ -244,3 +244,81 @@ test "shared and verb-specific fields claiming the same key is a fault" {
   ])
   @help.check(good)
 }
+
+///|
+test "topic_help answers manual for all, one page for a topic, and faults for unknown" {
+  let help = tool()
+    .constant("limit", 5)
+    .topic(
+      @help.Topic::new(
+        "words", "Terms live in one place. Limit is {const:limit}.",
+      ),
+    )
+  assert_eq(help.topic_help("all"), help.manual())
+  let page = help.topic_help("words")
+  assert_true(page.has_prefix("# `tool help words`\n"))
+  assert_true(page.contains("Terms live in one place. Limit is 5."))
+  assert_false(page.contains("## Commands"))
+  let faults = try {
+    let _ = help.topic_help("missing")
+    []
+  } catch {
+    @help.Faults(faults) => faults
+  }
+  assert_eq(faults, ["no topic `missing`; topics are `words`"])
+  let bad = tool().topic(@help.Topic::new("broken", "Uses {const:unknown}."))
+  let broken_faults = try {
+    let _ = bad.topic_help("broken")
+    []
+  } catch {
+    @help.Faults(faults) => faults
+  }
+  assert_true(broken_faults.length() > 0)
+}
+
+///|
+#derive(Eq, Debug)
+priv enum PathCmd {
+  Hidden
+  Ping
+  Work
+}
+
+///|
+impl @help.Command for PathCmd with fn help(self) {
+  match self {
+    Hidden => @help.CommandHelp::new("hidden", group="Run", text="Not served.")
+    Ping =>
+      @help.CommandHelp::new(
+        "ping",
+        group="Run",
+        text="\n  Pings {const:count} times.\nMore detail.",
+      )
+    Work =>
+      @help.CommandHelp::new(
+        "work",
+        group="Run",
+        text="Works on items.\nSecond line.",
+        args=[
+          @help.Arg::positional("verb", help="Action.", values=[
+            ("start", "Starts."),
+            ("stop", "Stops."),
+          ]),
+        ],
+      )
+  }
+}
+
+///|
+test "paths derives served command and verb paths with expanded first lines" {
+  let help = @help.Help::new("tool", text="Does things.", commands=[
+    Hidden,
+    Ping,
+    Work,
+  ]).constant("count", 3)
+  assert_eq(help.paths(served=c => !(c is Hidden)), [
+    (Ping, "/ping", "Pings 3 times."),
+    (Work, "/work/start", "Works on items."),
+    (Work, "/work/stop", "Works on items."),
+  ])
+}
