@@ -322,3 +322,113 @@ test "paths derives served command and verb paths with expanded first lines" {
     (Work, "/work/stop", "Works on items."),
   ])
 }
+
+///|
+#derive(Eq, Debug)
+priv struct FullReq {
+  command : String
+  verb : String?
+  host : String
+  port : Int32
+  note : String?
+}
+
+///|
+impl @json.FromJson for FullReq with fn from_json(json, path) {
+  let fields = @help.Fields::new(json, path)
+  let command = fields.command()
+  let verb = fields.verb()
+  match (command, verb) {
+    ("work", Some("start")) | ("ping", None) => {
+      let host : String = fields.need("host")
+      let port : Int32 = fields.or("port", 8080)
+      let note : String? = fields.optional("note")
+      fields.end()
+      { command, verb, host, port, note, }
+    }
+    _ => raise fields.unknown(command, verb)
+  }
+}
+
+///|
+fn decode_full_err(json : Json) -> String {
+  try {
+    let _ : FullReq = @json.from_json(json)
+    ""
+  } catch {
+    err => err.to_string()
+  }
+}
+
+///|
+test "Fields decodes verb, need, or, optional and reports missing, bad verb, and unknown commands" {
+  let with_values : FullReq = @json.from_json(
+    Json::object({
+      "command": Json::string("work"),
+      "verb": Json::string("start"),
+      "host": Json::string("box"),
+      "port": Json::number(9000.0),
+      "note": Json::string("hi"),
+    }),
+  )
+  assert_eq(with_values, {
+    command: "work",
+    verb: Some("start"),
+    host: "box",
+    port: 9000,
+    note: Some("hi"),
+  })
+  let with_defaults : FullReq = @json.from_json(
+    Json::object({
+      "command": Json::string("ping"),
+      "host": Json::string("box"),
+    }),
+  )
+  assert_eq(with_defaults, {
+    command: "ping",
+    verb: None,
+    host: "box",
+    port: 8080,
+    note: None,
+  })
+  let with_null_optional : FullReq = @json.from_json(
+    Json::object({
+      "command": Json::string("ping"),
+      "host": Json::string("box"),
+      "note": Json::null(),
+    }),
+  )
+  assert_eq(with_null_optional, {
+    command: "ping",
+    verb: None,
+    host: "box",
+    port: 8080,
+    note: None,
+  })
+  assert_true(
+    decode_full_err(
+      Json::object({
+        "command": Json::string("work"),
+        "verb": Json::number(1.0),
+      }),
+    ).contains("a request's `verb` is a string"),
+  )
+  assert_true(
+    decode_full_err(Json::object({ "command": Json::string("ping") })).contains(
+      "the request names no `host`",
+    ),
+  )
+  assert_true(
+    decode_full_err(
+      Json::object({
+        "command": Json::string("work"),
+        "verb": Json::string("nope"),
+      }),
+    ).contains("no command `work nope`"),
+  )
+  assert_true(
+    decode_full_err(Json::object({ "command": Json::string("nope") })).contains(
+      "no command `nope`",
+    ),
+  )
+}
