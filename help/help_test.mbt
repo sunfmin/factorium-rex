@@ -28,3 +28,21 @@ test "a topic is a line of the index under Topics, after the commands" {
   assert_true(index.find("\n## Commands\n").unwrap() < topics)
   assert_true(index.contains("- `tool help words`: Terms live in one place.\n"))
 }
+
+///|
+test "a topic is a page of the manual under Topics, after the commands" {
+  let manual = tool()
+    .topic(@help.Topic::new("words", "Terms live in one place. More here."))
+    .manual()
+  let topics = manual.find("\n## Topics\n").unwrap()
+  assert_true(manual.find("\n## Commands\n").unwrap() < topics)
+  assert_true(
+    manual[topics:].contains("`tool help words`") &&
+    manual[topics:].contains("Terms live in one place. More here."),
+  )
+}
+
+///|
+test "a manual with no topic has no Topics heading" {
+  assert_false(tool().manual().contains("## Topics"))
+}
