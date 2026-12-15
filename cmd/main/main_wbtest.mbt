@@ -2023,7 +2023,7 @@ async fn git_worktrees(repo : String) -> String {
 ///|
 async test "worktree create drops no git record but a stale one of its own path" {
   let exe = binary()
-  let dir = @scratch.dir("wt-stale")
+  let dir = @fs.realpath(@scratch.dir("wt-stale"))
   defer @async.protect_from_cancel(() => @scratch.remove(dir))
   let (script, repo, wt_root) = fake_env(dir)
   let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
@@ -2041,6 +2041,39 @@ async test "worktree create drops no git record but a stale one of its own path"
   assert_true(@fs.exists("\{first}/README.md"))
   let listed = git_worktrees(repo)
   assert_true(listed.contains(other), msg=listed)
+
+  // A live worktree at the same path is refused without wiping its files.
+  @fs.write_text("\{first}/keep.txt", "keep\n", create_mode=CreateOrTruncate)
+  let (c, o, _) = run(
+    [
+      "worktree", "create", "--repo", repo, "--name", "first", "--branch", "wt-first-live",
+      "--rev", "HEAD",
+    ],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq(c, 1, msg=o)
+  assert_true(@fs.exists("\{first}/keep.txt"))
+
+  // When the parent directory cannot be traversed (`@fs.exists` raises EACCES),
+  // `create` refuses without dropping the live worktree's git record.
+  let parent = "\{wt_root}/web"
+  let _ = @process.run("chmod", ["000", parent])
+  defer @async.protect_from_cancel(() => {
+    let _ = @process.run("chmod", ["755", parent], accepted_exit_code=_ => true)
+  })
+  let (c, o, _) = run(
+    [
+      "worktree", "create", "--repo", repo, "--name", "first", "--branch", "wt-first-eacces",
+      "--rev", "HEAD",
+    ],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq(c, 1, msg=o)
+  let listed = git_worktrees(repo)
+  assert_true(listed.contains(first), msg=listed)
+  let _ = @process.run("chmod", ["755", parent])
 
   // A branch the stale record of another path holds is refused, naming that
   // path; removing it frees the branch.

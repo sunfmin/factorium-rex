@@ -1,0 +1,22 @@
+{
+  "tree": "6325e6cf3838eeec708f898289dda7ca5aa0ef81+c3292d95def55ad5",
+  "picker": "agy:435ea8d9-8d9f-4405-9d18-d3eabfe1c581:default",
+  "author": "agy:3faaf88c-f3cb-5db5-9b9c-b721422f0cb0:default",
+  "picks": {
+    "moonbit": [
+      {
+        "name": "service/service.mbt:400:6: replace !exists with true in handle_worktree_create [m-41649db548aabb87]",
+        "why": "The new test only creates worktrees whose paths are absent from disk, so always running git_worktree_remove when wt_path already exists may survive if no existing test covers recreating over a live worktree.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "service/service.mbt:399:49: replace true with false in handle_worktree_create [m-026634437641b067]",
+        "why": "No test triggers an @fs.exists error on wt_path, so flipping the fail-safe fallback from true to false will likely survive.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      }
+    ]
+  },
+  "added_lines": 4
+}
