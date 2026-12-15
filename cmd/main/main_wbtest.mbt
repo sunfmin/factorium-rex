@@ -2098,6 +2098,42 @@ async test "worktree create drops no git record but a stale one of its own path"
 }
 
 ///|
+async test "worktree create over a live worktree is refused, its work and git record kept" {
+  let exe = binary()
+  let dir = @scratch.dir("wt-live")
+  defer @async.protect_from_cancel(() => @scratch.remove(dir))
+  // The path git records: under a symlink, as macOS's $TMPDIR is, it could
+  // not match the worktree once the parent is unreadable.
+  let (script, repo, wt_root) = fake_env(@fs.realpath(dir))
+  let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
+  let live = create_worktree(exe, env, repo, "live", "wt-live")
+  @fs.write_text("\{live}/new.txt", "new\n", create_mode=CreateOrTruncate)
+  let parent = "\{wt_root}/web"
+  // The scratch directory is removable again, whatever fails below.
+  defer @async.protect_from_cancel(() => {
+    let _ = @process.run("chmod", ["700", parent])
+  })
+  // Readable, then not: whether the path exists cannot be told (EACCES), and
+  // git would take the worktree for one gone from disk.
+  for mode in ["700", "000"] {
+    let _ = @process.run("chmod", [mode, parent])
+    let (c, o, _) = run(
+      [
+        "worktree", "create", "--repo", repo, "--name", "live", "--branch", "wt-live",
+        "--rev", "HEAD",
+      ],
+      exe~,
+      extra_env=env,
+    )
+    let _ = @process.run("chmod", ["700", parent])
+    assert_eq(c, 1, msg=o)
+    assert_true(@fs.exists("\{live}/new.txt"), msg=mode)
+    let listed = git_worktrees(repo)
+    assert_true(listed.contains(live), msg="\{mode}: \{listed}")
+  }
+}
+
+///|
 async test "worktree remove drops only its own record from git, its directory already gone or left to the fallback" {
   let exe = binary()
   let dir = @scratch.dir("wt-gone")
