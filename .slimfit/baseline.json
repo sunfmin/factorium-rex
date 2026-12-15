@@ -1,13 +1,13 @@
 {
   "suites": {
     "moonbit": {
-      "prod_lines": 3449,
-      "test_lines": 2920,
-      "tests": 50,
+      "prod_lines": 3443,
+      "test_lines": 3029,
+      "tests": 53,
       "failures": 0,
       "test_seconds": 0.658,
-      "covered_lines": 748,
-      "uncovered_lines": 656
+      "covered_lines": 751,
+      "uncovered_lines": 648
     }
   },
   "loosened": [
@@ -72,14 +72,6 @@
     },
     {
       "suite": "moonbit",
-      "file": "service/service.mbt",
-      "start": 18,
-      "end": 1143,
-      "hash": "f1fcc89e9a173feb",
-      "reason": "run through the built program by cmd/main/main_wbtest.mbt's async tests (doctor, worktree, terminal run/ready/deliver/list): service is the effect package only cmd/main's binary calls, which the tests spawn"
-    },
-    {
-      "suite": "moonbit",
       "file": "cmd/main/main.mbt",
       "start": 208,
       "end": 472,
@@ -117,8 +109,8 @@
   ],
   "measured": {
     "moonbit": {
-      "uncovered_lines": 656,
-      "test_seconds": 3.042
+      "uncovered_lines": 648,
+      "test_seconds": 4.829
     }
   }
 }
