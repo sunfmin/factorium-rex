@@ -1,0 +1,29 @@
+{
+  "tip": "f500000bae413c719fa2a31b32ef61cd24cf54f1",
+  "from": "f080ac9f3aa94058ab82c4e2d3bb8f448d9d4d0d",
+  "pool": 6,
+  "drawn": {
+    "moonbit": [
+      {
+        "name": "service/service.mbt:638:32: replace true with false in handle_worktree_remove [m-bb84f7faa3fdcc1b]",
+        "outcome": "killed"
+      },
+      {
+        "name": "service/service.mbt:609:8: replace != with == in git_worktree_remove [m-9e6b0b88983764bd]",
+        "outcome": "killed"
+      },
+      {
+        "name": "service/service.mbt:637:6: replace !removed && exists with false in handle_worktree_remove [m-23e6c0c3c532dca2]",
+        "outcome": "killed"
+      },
+      {
+        "name": "service/service.mbt:611:12: replace && with || in git_worktree_remove [m-3d97bbbd698bd395]",
+        "outcome": "unviable"
+      },
+      {
+        "name": "service/service.mbt:609:14: replace && with || in git_worktree_remove [m-9f4daa928f145d45]",
+        "outcome": "killed"
+      }
+    ]
+  }
+}
