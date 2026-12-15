@@ -395,7 +395,11 @@ async fn handle_worktree_create(
   @fs.mkdir(parent, recursive=true, allow_existing=true) catch {
     err => return @core.Answer::backend("mkdir \{parent}: \{err}")
   }
-  let _ = run_cmd(git_bin(), ["-C", repo, "worktree", "prune"])
+  // git refuses to add over the record of a worktree gone from disk.
+  let exists = @fs.exists(wt_path) catch { _ => true }
+  if !exists {
+    let _ = git_worktree_remove(repo, wt_path)
+  }
   let ran = match
     run_cmd(git_bin(), [
       "-C", repo, "worktree", "add", "-B", branch, wt_path, rev,
