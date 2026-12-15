@@ -1,0 +1,16 @@
+{
+  "tree": "8c776273595701ff820472dc445bf8ac8922a102+d1fba762150c532c",
+  "picker": "agy:fdab540f-e8a6-4cff-a46a-1631cc253111:default",
+  "author": "agy:61ad69d4-1578-5f03-94b7-f5d35e05e1e1:default",
+  "picks": {
+    "moonbit": [
+      {
+        "name": "service/service.mbt:429:52: replace false with true in handle_worktree_list [m-ccbe9fd7ff4d4892]",
+        "why": "Survives if @fs.exists returns false rather than throwing on ENOTDIR for enotdir_meta, leaving the catch fallback unexercised.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      }
+    ]
+  },
+  "added_lines": 8
+}
