@@ -420,24 +420,17 @@ async fn handle_worktree_create(
 }
 
 ///|
+/// Leaves out a worktree missing from disk but keeps its meta record: it alone
+/// names the repo whose git record `worktree remove` clears.
 async fn handle_worktree_list() -> @core.Answer {
   let out : Array[@core.WorktreeEntry] = []
   for pair in read_json_records(meta_dir()) {
-    let parsed = match pair.1 {
-      Some(json) => meta_from_json(json)
-      None => None
-    }
-    let keep = match parsed {
-      Some(m) => {
-        let exists = @fs.exists(m.path) catch { _ => false }
-        if exists {
-          out.push({ path: m.path, name: m.name, comment: m.comment, })
-        }
-        exists
+    if pair.1 is Some(json) && meta_from_json(json) is Some(m) {
+      let exists = @fs.exists(m.path) catch { _ => false }
+      if exists {
+        out.push({ path: m.path, name: m.name, comment: m.comment, })
       }
-      None => false
-    }
-    if !keep {
+    } else {
       @fs.remove(pair.0, allow_missing=true) catch {
         _ => ()
       }

@@ -38,7 +38,9 @@ impl @help.Command for Command with fn help(self) {
             (
               "create", "Creates a git worktree from `--repo` at `--rev` on `--branch`.",
             ),
-            ("list", "Lists every worktree managed by `factorium-rex`."),
+            (
+              "list", "Lists every worktree managed by `factorium-rex` whose directory exists. `worktree remove --path` clears what git still records of one whose directory is gone.",
+            ),
             ("set", "Updates `--name` and/or `--comment` metadata on `--path`."),
             (
               "remove", "Closes terminals in `--path` and removes the git worktree. It refuses a worktree with uncommitted changes (`git status --porcelain` not empty), naming each file, and keeps it; `--force` removes it anyway.",

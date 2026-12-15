@@ -1473,7 +1473,7 @@ async test "doctor reports findings when git, rex, or Rex server fails" {
 }
 
 ///|
-async test "worktree clear propagates Rex failures, list prunes stale meta, remove falls back" {
+async test "worktree clear propagates Rex failures, list drops unreadable meta alone, remove falls back" {
   let exe = binary()
   let dir = @scratch.dir("wt-err")
   defer @async.protect_from_cancel(() => @scratch.remove(dir))
@@ -1509,7 +1509,8 @@ async test "worktree clear propagates Rex failures, list prunes stale meta, remo
   }
 
   // 1. Delete `wt_gone` on disk and inject malformed/unparseable/unstatable meta files;
-  // `worktree list` returns only `wt_keep` and prunes all stale/bad meta files.
+  // `worktree list` returns only `wt_keep` and drops the unreadable meta files, keeping
+  // those of missing worktrees for `worktree remove`.
   @fs.remove(wt_gone, recursive=true, allow_missing=true)
   let not_a_dir = "\{dir}/not-a-dir"
   @fs.write_text(not_a_dir, "file", create_mode=CreateOrTruncate)
@@ -1536,8 +1537,8 @@ async test "worktree clear propagates Rex failures, list prunes stale meta, remo
   })
   assert_false(@fs.exists(malformed_meta))
   assert_false(@fs.exists(corrupt_meta))
-  assert_false(@fs.exists(enotdir_meta))
-  assert_eq(@fs.readdir("\{wt_root}/.meta").length(), 1)
+  assert_true(@fs.exists(enotdir_meta))
+  assert_eq(@fs.readdir("\{wt_root}/.meta").length(), 3)
 
   // 2. `worktree clear` propagates Rex unreachable and `block close` failures as exit 1 backend refusals,
   // preserving the first `block close` error when multiple closes fail.
@@ -1632,7 +1633,7 @@ async test "worktree clear propagates Rex failures, list prunes stale meta, remo
   assert_eq((cr, er), (0, ""))
   assert_eq(@json.parse(or_), { "ok": true })
   assert_false(@fs.exists(wt_keep))
-  assert_eq(@fs.readdir("\{wt_root}/.meta").length(), 0)
+  assert_eq(@fs.readdir("\{wt_root}/.meta").length(), 2)
 }
 
 ///|
@@ -2113,6 +2114,15 @@ async test "worktree remove drops only its own record from git, its directory al
   // Without its `.git` file git refuses to remove it while it is on disk.
   @fs.remove("\{broken}/.git")
 
+  // A list answers no missing worktree, and leaves `remove` what it needs.
+  let (c, o, e) = run(["worktree", "list"], exe~, extra_env=env)
+  assert_eq((c, e), (0, ""), msg=o)
+  assert_eq(@json.parse(o), {
+    "worktrees": [
+      { "path": ToJson::to_json(broken), "name": "broken", "comment": "" },
+    ],
+  })
+
   // `gone` twice: no `--force`, as a tree already gone has nothing uncommitted
   // to keep, and a path git holds no record of is a success.
   for
@@ -2131,6 +2141,7 @@ async test "worktree remove drops only its own record from git, its directory al
   assert_false(listed.contains(gone), msg=listed)
   assert_false(listed.contains(broken), msg=listed)
   assert_true(listed.contains(other), msg=listed)
+  let _ = create_worktree(exe, env, repo, "again", "wt-gone")
 }
 
 ///|
