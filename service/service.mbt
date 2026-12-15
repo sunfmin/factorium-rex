@@ -602,6 +602,17 @@ async fn uncommitted(path : String) -> Result[Array[String], String] {
 }
 
 ///|
+/// Whether git removed the worktree at `path` and its record; where the
+/// directory is already gone, the record alone. Never `git worktree prune`:
+/// it drops the record of every worktree of `repo` missing from disk.
+async fn git_worktree_remove(repo : String, path : String) -> Bool {
+  repo != "" &&
+  run_cmd(git_bin(), ["-C", repo, "worktree", "remove", "--force", path])
+  is Ok(o) &&
+  o.exit_code == 0
+}
+
+///|
 async fn handle_worktree_remove(path : String, force~ : Bool) -> @core.Answer {
   if !force {
     match uncommitted(path) {
@@ -621,28 +632,13 @@ async fn handle_worktree_remove(path : String, force~ : Bool) -> @core.Answer {
       break
     }
   }
+  let removed = git_worktree_remove(repo, path)
   let exists = @fs.exists(path) catch { _ => false }
-  if exists {
-    if repo != "" {
-      let ran = run_cmd(git_bin(), [
-        "-C", repo, "worktree", "remove", "--force", path,
-      ])
-      match ran {
-        Ok(o) if o.exit_code == 0 => ()
-        _ => {
-          @fs.remove(path, recursive=true, allow_missing=true) catch {
-            err => return @core.Answer::backend("remove \{path}: \{err}")
-          }
-          let _ = run_cmd(git_bin(), ["-C", repo, "worktree", "prune"])
-        }
-      }
-    } else {
-      @fs.remove(path, recursive=true, allow_missing=true) catch {
-        err => return @core.Answer::backend("remove \{path}: \{err}")
-      }
+  if !removed && exists {
+    @fs.remove(path, recursive=true, allow_missing=true) catch {
+      err => return @core.Answer::backend("remove \{path}: \{err}")
     }
-  } else if repo != "" {
-    let _ = run_cmd(git_bin(), ["-C", repo, "worktree", "prune"])
+    let _ = git_worktree_remove(repo, path)
   }
   if meta_file != "" {
     @fs.remove(meta_file, allow_missing=true) catch {
