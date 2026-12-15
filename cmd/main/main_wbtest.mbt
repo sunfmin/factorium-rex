@@ -57,10 +57,9 @@ async fn run(
 ///|
 /// Writes an executable fake `rex` script and (when `with_git`) a real temp git repo.
 async fn fake_env(
-  tag : String,
+  dir : String,
   with_git~ : Bool = true,
-) -> (String, String, String, String) {
-  let dir = "/tmp/factorium-rex-test-\{tag}-\{@async.now()}"
+) -> (String, String, String) {
   let repo = "\{dir}/web"
   let wt_root = "\{dir}/worktrees"
   if with_git {
@@ -235,17 +234,18 @@ async fn fake_env(
     $|esac
     $|
   @fs.write_text(script, body, create_mode=CreateOrTruncate, permission=0o755)
-  (dir, script, repo, wt_root)
+  (script, repo, wt_root)
 }
 
 ///|
 async test "doctor answers empty findings when git and rex run, exit 0" {
-  let (dir, script, _, wt_root) = fake_env("doctor", with_git=false)
+  let dir = @scratch.dir("doctor")
+  defer @async.protect_from_cancel(() => @scratch.remove(dir))
+  let (script, _, wt_root) = fake_env(dir, with_git=false)
   let (code, out, err) = run(["doctor"], extra_env={
     "FACTORIUM_REX_BIN": script,
     "FACTORIUM_REX_WORKTREES": wt_root,
   })
-  @fs.remove(dir, recursive=true, allow_missing=true)
   assert_eq((code, err), (0, ""))
   assert_eq(@json.parse(out), { "findings": [] })
 }
@@ -253,7 +253,9 @@ async test "doctor answers empty findings when git and rex run, exit 0" {
 ///|
 async test "worktree and terminal commands round-trip against real git and fake rex" {
   let exe = binary()
-  let (dir, script, repo, wt_root) = fake_env("full")
+  let dir = @scratch.dir("full")
+  defer @async.protect_from_cancel(() => @scratch.remove(dir))
+  let (script, repo, wt_root) = fake_env(dir)
   let env = {
     "FACTORIUM_REX_BIN": script,
     "FACTORIUM_REX_WORKTREES": wt_root,
@@ -394,13 +396,10 @@ async test "worktree and terminal commands round-trip against real git and fake 
   assert_eq(c12, 0)
   assert_eq(@json.parse(o12), { "ok": true })
   assert_false(@fs.exists(wt_path))
-
-  @fs.remove(dir, recursive=true, allow_missing=true)
 }
 
 ///|
-async fn fake_run_env(tag : String) -> (String, String, String) {
-  let dir = "/tmp/factorium-rex-run-test-\{tag}-\{@async.now()}"
+async fn fake_run_env(dir : String) -> (String, String) {
   let wt_root = "\{dir}/worktrees"
   @fs.mkdir(dir, recursive=true, allow_existing=true)
   let script = "\{dir}/fake-rex-run.sh"
@@ -510,15 +509,19 @@ async fn fake_run_env(tag : String) -> (String, String, String) {
     $|esac
     $|
   @fs.write_text(script, body, create_mode=CreateOrTruncate, permission=0o755)
-  (dir, script, wt_root)
+  (script, wt_root)
 }
 
 ///|
 async test "terminal run handles exit codes, tab close, timeout, and terminal list exclusion" {
   let exe = binary()
-  let (dir, script, wt_root) = fake_run_env("cases")
+  let dir = @scratch.dir("cases")
+  defer @async.protect_from_cancel(() => @scratch.remove(dir))
+  let (script, wt_root) = fake_run_env(dir)
   let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
-  let (tdir, tscript, twt_root) = fake_run_env("timeout")
+  let tdir = @scratch.dir("timeout")
+  defer @async.protect_from_cancel(() => @scratch.remove(tdir))
+  let (tscript, twt_root) = fake_run_env(tdir)
   let tenv = {
     "FACTORIUM_REX_BIN": tscript,
     "FACTORIUM_REX_WORKTREES": twt_root,
@@ -684,15 +687,14 @@ async test "terminal run handles exit codes, tab close, timeout, and terminal li
   // All transient run markers were cleaned up.
   assert_eq(@fs.readdir("\{wt_root}/.runs").length(), 0)
   assert_eq(@fs.readdir("\{twt_root}/.runs").length(), 0)
-
-  @fs.remove(dir, recursive=true, allow_missing=true)
-  @fs.remove(tdir, recursive=true, allow_missing=true)
 }
 
 ///|
 async test "terminal deliver and send preserve >2KB UTF-8 payloads atomically before Enter" {
   let exe = binary()
-  let (dir, script, _, wt_root) = fake_env("utf8send", with_git=false)
+  let dir = @scratch.dir("utf8send")
+  defer @async.protect_from_cancel(() => @scratch.remove(dir))
+  let (script, _, wt_root) = fake_env(dir, with_git=false)
   let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
   let events_log = "\{dir}/events.log"
   let send_log = "\{dir}/send.bin"
@@ -769,8 +771,6 @@ async test "terminal deliver and send preserve >2KB UTF-8 payloads atomically be
   assert_eq((c3, e3), (0, ""))
   assert_eq(@json.parse(o3), { "ok": true })
   assert_eq(@fs.read_text(events_log), "RAW:q\n")
-
-  @fs.remove(dir, recursive=true, allow_missing=true)
 }
 
 ///|
@@ -807,7 +807,9 @@ async test "terminal run closes block and removes marker on SIGTERM, SIGINT, SIG
   @async.with_task_group(outer => {
     let tasks = ["TERM", "INT", "HUP"].map(sig => {
       outer.spawn(async fn() {
-        let (dir, script, wt_root) = fake_run_env("signals-\{sig}")
+        let dir = @scratch.dir("signals-\{sig}")
+        defer @async.protect_from_cancel(() => @scratch.remove(dir))
+        let (script, wt_root) = fake_run_env(dir)
         let env = {
           "FACTORIUM_REX_BIN": script,
           "FACTORIUM_REX_WORKTREES": wt_root,
@@ -867,7 +869,6 @@ async test "terminal run closes block and removes marker on SIGTERM, SIGINT, SIG
         })
         assert_eq(@fs.read_text(close_log), "block:run-live\n")
         assert_false(@fs.exists("\{wt_root}/.runs/block-run-live"))
-        @fs.remove(dir, recursive=true, allow_missing=true)
       })
     })
     for t in tasks {
@@ -879,8 +880,7 @@ async test "terminal run closes block and removes marker on SIGTERM, SIGINT, SIG
 ///|
 /// Writes a stateful Python fake `rex` script that tracks sessions, windows,
 /// tiled split layout rects, block labels, split history, and closed blocks.
-async fn stateful_rex_env(tag : String) -> (String, String, String, String) {
-  let dir = "/tmp/factorium-rex-layout-test-\{tag}-\{@async.now()}"
+async fn stateful_rex_env(dir : String) -> (String, String, String) {
   let wt_root = "\{dir}/worktrees"
   let state_path = "\{dir}/state.json"
   let script = "\{dir}/fake-rex.py"
@@ -1066,13 +1066,15 @@ async fn stateful_rex_env(tag : String) -> (String, String, String, String) {
     $|    sys.exit(1)
     $|
   @fs.write_text(script, py, create_mode=CreateOrTruncate, permission=0o755)
-  (dir, script, wt_root, state_path)
+  (script, wt_root, state_path)
 }
 
 ///|
 async test "one factorium session, window per group, watch window, and alternating largest-block splits" {
   let exe = binary()
-  let (dir, script, wt_root, state_path) = stateful_rex_env("layout")
+  let dir = @scratch.dir("layout")
+  defer @async.protect_from_cancel(() => @scratch.remove(dir))
+  let (script, wt_root, state_path) = stateful_rex_env(dir)
   let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
   async fn open_term(title : String, group : String?) -> String {
     let args : Array[String] = [
@@ -1185,14 +1187,14 @@ async test "one factorium session, window per group, watch window, and alternati
     ("block:7", "right"),
     ("block:6", "below"),
   ])
-
-  @fs.remove(dir, recursive=true, allow_missing=true)
 }
 
 ///|
 async test "terminal list ignores user blocks, drops dead records, and sweeps stale runs without killing sessions" {
   let exe = binary()
-  let (dir, script, wt_root, state_path) = stateful_rex_env("own")
+  let dir = @scratch.dir("own")
+  defer @async.protect_from_cancel(() => @scratch.remove(dir))
+  let (script, wt_root, state_path) = stateful_rex_env(dir)
   let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
   let wt_a = "\{dir}/wt-a"
   @fs.mkdir(wt_a, recursive=true, allow_existing=true)
@@ -1259,14 +1261,13 @@ async test "terminal list ignores user blocks, drops dead records, and sweeps st
   assert_eq(remaining_ids.length(), 1)
   assert_true(remaining_ids.contains("block:user"))
   assert_false(@fs.exists("\{wt_root}/.terminals/block-1.json"))
-
-  @fs.remove(dir, recursive=true, allow_missing=true)
 }
 
 ///|
 async test "open_block retry, run error cleanup, and failed-close marker retention" {
   let exe = binary()
-  let dir = "/tmp/factorium-rex-mutants-test-\{@async.now()}"
+  let dir = @scratch.dir("open-block")
+  defer @async.protect_from_cancel(() => @scratch.remove(dir))
   let wt_root = "\{dir}/worktrees"
   @fs.mkdir(dir, recursive=true, allow_existing=true)
   let retry_flag = "\{dir}/retry-once.flag"
@@ -1394,8 +1395,6 @@ async test "open_block retry, run error cleanup, and failed-close marker retenti
     "output": "ok",
   })
   assert_true(@fs.exists("\{wt_root}/.runs/block-close-fail"))
-
-  @fs.remove(dir, recursive=true, allow_missing=true)
 }
 
 ///|
@@ -1416,7 +1415,8 @@ fn assert_backend_refused(
 ///|
 async test "doctor reports findings when git, rex, or Rex server fails" {
   let exe = binary()
-  let dir = "/tmp/factorium-rex-doctor-err-\{@async.now()}"
+  let dir = @scratch.dir("doctor-err")
+  defer @async.protect_from_cancel(() => @scratch.remove(dir))
   @fs.mkdir(dir, recursive=true, allow_existing=true)
   let fail_bin = "\{dir}/fail.sh"
   @fs.write_text(
@@ -1470,14 +1470,14 @@ async test "doctor reports findings when git, rex, or Rex server fails" {
   }
   assert_true(f3[0].finding.contains("Rex server is unreachable"))
   assert_true(f3[0].finding.contains("server down"))
-
-  @fs.remove(dir, recursive=true, allow_missing=true)
 }
 
 ///|
 async test "worktree clear propagates Rex failures, list prunes stale meta, remove falls back" {
   let exe = binary()
-  let (dir, script, repo, wt_root) = fake_env("wt-err")
+  let dir = @scratch.dir("wt-err")
+  defer @async.protect_from_cancel(() => @scratch.remove(dir))
+  let (script, repo, wt_root) = fake_env(dir)
   let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
 
   // Create two real worktrees.
@@ -1633,14 +1633,13 @@ async test "worktree clear propagates Rex failures, list prunes stale meta, remo
   assert_eq(@json.parse(or_), { "ok": true })
   assert_false(@fs.exists(wt_keep))
   assert_eq(@fs.readdir("\{wt_root}/.meta").length(), 0)
-
-  @fs.remove(dir, recursive=true, allow_missing=true)
 }
 
 ///|
 async test "terminal ready screen-stability/exit/timeout and deliver interrupt+queued fallback" {
   let exe = binary()
-  let dir = "/tmp/factorium-rex-ready-deliver-\{@async.now()}"
+  let dir = @scratch.dir("ready-deliver")
+  defer @async.protect_from_cancel(() => @scratch.remove(dir))
   let wt_root = "\{dir}/worktrees"
   @fs.mkdir(dir, recursive=true, allow_existing=true)
   let tick_file = "\{dir}/tick"
@@ -1762,14 +1761,13 @@ async test "terminal ready screen-stability/exit/timeout and deliver interrupt+q
   })
 
   assert_eq(@fs.read_text(events_log), "RAW:C-c\nSTDIN:hello\nKEY:enter\n")
-
-  @fs.remove(dir, recursive=true, allow_missing=true)
 }
 
 ///|
 async test "terminal run retries format on too_large and closes block when mark_run_block fails" {
   let exe = binary()
-  let dir = "/tmp/factorium-rex-run-err-\{@async.now()}"
+  let dir = @scratch.dir("run-err")
+  defer @async.protect_from_cancel(() => @scratch.remove(dir))
   let wt_root = "\{dir}/worktrees"
   let wt_root_bad = "\{dir}/worktrees-bad"
   @fs.mkdir(wt_root, recursive=true, allow_existing=true)
@@ -1885,8 +1883,6 @@ async test "terminal run retries format on too_large and closes block when mark_
   let _ = assert_backend_refused(c2, o2, e2)
   assert_eq(@fs.read_text(close_log), "block:nomark\n")
   assert_false(@fs.exists(proc_log))
-
-  @fs.remove(dir, recursive=true, allow_missing=true)
 }
 
 ///|
@@ -1907,7 +1903,9 @@ test "the manual is whole" {
 ///|
 async test "worktree remove refuses uncommitted changes, naming them; --force removes" {
   let exe = binary()
-  let (dir, script, repo, wt_root) = fake_env("wt-dirty")
+  let dir = @scratch.dir("wt-dirty")
+  defer @async.protect_from_cancel(() => @scratch.remove(dir))
+  let (script, repo, wt_root) = fake_env(dir)
   let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
   let (c1, o1, e1) = run(
     [
@@ -1973,8 +1971,6 @@ async test "worktree remove refuses uncommitted changes, naming them; --force re
   )
   assert_eq((c5, e5), (0, ""))
   assert_eq(@json.parse(o5), { "ok": true })
-
-  @fs.remove(dir, recursive=true, allow_missing=true)
 }
 
 ///|
@@ -2027,7 +2023,9 @@ async fn git_worktrees(repo : String) -> String {
 ///|
 async test "worktree create drops no git record but a stale one of its own path" {
   let exe = binary()
-  let (dir, script, repo, wt_root) = fake_env("wt-stale")
+  let dir = @scratch.dir("wt-stale")
+  defer @async.protect_from_cancel(() => @scratch.remove(dir))
+  let (script, repo, wt_root) = fake_env(dir)
   let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
   let first = create_worktree(exe, env, repo, "first", "wt-first")
   let other = create_worktree(exe, env, repo, "other", "wt-other")
@@ -2063,14 +2061,14 @@ async test "worktree create drops no git record but a stale one of its own path"
   )
   assert_eq(c, 0, msg=o)
   let _ = create_worktree(exe, env, repo, "fourth", "wt-other")
-
-  @fs.remove(dir, recursive=true, allow_missing=true)
 }
 
 ///|
 async test "worktree remove drops only its own record from git, its directory already gone or left to the fallback" {
   let exe = binary()
-  let (dir, script, repo, wt_root) = fake_env("wt-gone")
+  let dir = @scratch.dir("wt-gone")
+  defer @async.protect_from_cancel(() => @scratch.remove(dir))
+  let (script, repo, wt_root) = fake_env(dir)
   let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
   let wts : Array[String] = []
   for name in ["gone", "other", "broken"] {
@@ -2100,14 +2098,14 @@ async test "worktree remove drops only its own record from git, its directory al
   assert_false(listed.contains(gone), msg=listed)
   assert_false(listed.contains(broken), msg=listed)
   assert_true(listed.contains(other), msg=listed)
-
-  @fs.remove(dir, recursive=true, allow_missing=true)
 }
 
 ///|
 async test "worktree remove of a path whose existence cannot be read is not refused" {
   let exe = binary()
-  let (dir, script, repo, wt_root) = fake_env("wt-notdir")
+  let dir = @scratch.dir("wt-notdir")
+  defer @async.protect_from_cancel(() => @scratch.remove(dir))
+  let (script, repo, wt_root) = fake_env(dir)
   let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
   // Under a regular file, so reading whether it exists fails (ENOTDIR).
   let (c, o, e) = run(
@@ -2118,6 +2116,4 @@ async test "worktree remove of a path whose existence cannot be read is not refu
   assert_eq((c, e), (0, ""), msg=o)
   assert_eq(@json.parse(o), { "ok": true })
   assert_true(@fs.exists("\{repo}/README.md"))
-
-  @fs.remove(dir, recursive=true, allow_missing=true)
 }

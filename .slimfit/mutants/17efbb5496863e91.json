@@ -1,0 +1,28 @@
+{
+  "tree": "f500000bae413c719fa2a31b32ef61cd24cf54f1+d1fba762150c532c",
+  "picker": "agy:36ae0168-43cb-49b5-92ff-6b0d9497a325:default",
+  "author": "agy:22848927-eeee-5d7c-a94e-d4cb806add32:default",
+  "picks": {
+    "moonbit": [
+      {
+        "name": "service/service.mbt:637:6: replace !removed && exists with true in handle_worktree_remove [m-d6c066fc8f18e0e5]",
+        "why": "Always running the fallback is likely unobservable because allow_missing=true suppresses missing-path errors, the second git_worktree_remove return value is ignored, and git_log assertions were removed.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "service/service.mbt:637:15: replace && with || in handle_worktree_remove [m-c00a17bb0952b975]",
+        "why": "When !removed is true and exists is false (such as the second removal of an already-gone worktree), entering the fallback is still a silent no-op.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "service/service.mbt:638:52: replace true with false in handle_worktree_remove [m-77ad7423f525c432]",
+        "why": "Line 638 is guarded by exists from line 636, so allow_missing=false can only fail under a concurrent deletion race that tests will not trigger.",
+        "outcome": "survived",
+        "first_outcome": "survived"
+      }
+    ]
+  },
+  "added_lines": 11
+}
