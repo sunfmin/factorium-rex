@@ -1,0 +1,13 @@
+{
+  "tip": "6325e6cf3838eeec708f898289dda7ca5aa0ef81",
+  "from": "c8c03e071242f8cf426c93cfe2b776b317663789",
+  "pool": 1,
+  "drawn": {
+    "moonbit": [
+      {
+        "name": "service/service.mbt:400:6: replace !exists with false in handle_worktree_create [m-08a4f9c90c12c8c4]",
+        "outcome": "killed"
+      }
+    ]
+  }
+}
