@@ -1,0 +1,22 @@
+{
+  "tree": "6325e6cf3838eeec708f898289dda7ca5aa0ef81+7fcfaa6e1eb81a2a",
+  "picker": "grok:01a278fd-7b6f-71a1-bc76-e6305b54291f:grok-4.7-build",
+  "author": "claude-code:674b0b83-6cb6-5bf9-a7af-a66d86b3f149:opus",
+  "picks": {
+    "moonbit": [
+      {
+        "name": "service/service.mbt:399:49: replace true with false in handle_worktree_create [m-026634437641b067]",
+        "why": "Nothing drives @fs.exists into its catch, so the fallback that treats the path as present can flip to false with every test still green.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "service/service.mbt:400:6: replace !exists with true in handle_worktree_create [m-41649db548aabb87]",
+        "why": "Every create in the tests targets a path that is already absent, so always removing that path's git record still meets them.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      }
+    ]
+  },
+  "added_lines": 4
+}
