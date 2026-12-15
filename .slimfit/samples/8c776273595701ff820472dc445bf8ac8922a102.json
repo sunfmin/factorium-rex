@@ -1,0 +1,29 @@
+{
+  "tip": "8c776273595701ff820472dc445bf8ac8922a102",
+  "from": "d9a8af943bd38b47c13144e46e5e4a5a4388ccff",
+  "pool": 5,
+  "drawn": {
+    "moonbit": [
+      {
+        "name": "service/service.mbt:430:10: replace exists with true in handle_worktree_list [m-703ff6225a9f93d4]",
+        "outcome": "killed"
+      },
+      {
+        "name": "service/service.mbt:428:29: replace && with || in handle_worktree_list [m-8eadfb959d7d7aed]",
+        "outcome": "unviable"
+      },
+      {
+        "name": "service/service.mbt:428:8: replace pair.1 is Some(json) && meta_from_json(json) is Some(m) with false in handle_worktree_list [m-fe87ad1397880567]",
+        "outcome": "unviable"
+      },
+      {
+        "name": "service/service.mbt:428:8: replace pair.1 is Some(json) && meta_from_json(json) is Some(m) with true in handle_worktree_list [m-d9c018b2a8728302]",
+        "outcome": "unviable"
+      },
+      {
+        "name": "service/service.mbt:430:10: replace exists with false in handle_worktree_list [m-ecf5a105f35dcbd1]",
+        "outcome": "killed"
+      }
+    ]
+  }
+}
