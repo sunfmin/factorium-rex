@@ -1985,6 +1985,85 @@ async test "worktree --help says remove refuses uncommitted changes and --force 
 }
 
 ///|
+/// The path `worktree create` answers for a new worktree of `repo` at HEAD.
+async fn create_worktree(
+  exe : String,
+  env : Map[String, String],
+  repo : String,
+  name : String,
+  branch : String,
+) -> String {
+  let (c, o, e) = run(
+    [
+      "worktree", "create", "--repo", repo, "--name", name, "--branch", branch, "--rev",
+      "HEAD",
+    ],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((c, e), (0, ""), msg=o)
+  let a : @core.Answer = @json.from_json(@json.parse(o))
+  guard a is WorktreeCreated(path~) else {
+    fail("expected WorktreeCreated, got \{o}")
+  }
+  path
+}
+
+///|
+/// The worktrees git holds a record of in `repo`.
+async fn git_worktrees(repo : String) -> String {
+  @process.run(
+    "git",
+    ["-C", repo, "worktree", "list", "--porcelain"],
+    stdout=Collect,
+    stderr=Collect,
+  ).stdout_text()
+}
+
+///|
+async test "worktree create drops no git record but a stale one of its own path" {
+  let exe = binary()
+  let dir = @scratch.dir("wt-stale")
+  defer @async.protect_from_cancel(() => @scratch.remove(dir))
+  let (script, repo, wt_root) = fake_env(dir)
+  let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
+  let first = create_worktree(exe, env, repo, "first", "wt-first")
+  let other = create_worktree(exe, env, repo, "other", "wt-other")
+  @fs.remove(first, recursive=true)
+  @fs.remove(other, recursive=true)
+
+  let _ = create_worktree(exe, env, repo, "third", "wt-third")
+  let listed = git_worktrees(repo)
+  assert_true(listed.contains(first), msg=listed)
+  assert_true(listed.contains(other), msg=listed)
+
+  assert_eq(create_worktree(exe, env, repo, "first", "wt-first"), first)
+  assert_true(@fs.exists("\{first}/README.md"))
+  let listed = git_worktrees(repo)
+  assert_true(listed.contains(other), msg=listed)
+
+  // A branch the stale record of another path holds is refused, naming that
+  // path; removing it frees the branch.
+  let (c, o, _) = run(
+    [
+      "worktree", "create", "--repo", repo, "--name", "fourth", "--branch", "wt-other",
+      "--rev", "HEAD",
+    ],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq(c, 1, msg=o)
+  assert_true(o.contains(other), msg=o)
+  let (c, o, _) = run(
+    ["worktree", "remove", "--path", other],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq(c, 0, msg=o)
+  let _ = create_worktree(exe, env, repo, "fourth", "wt-other")
+}
+
+///|
 async test "worktree remove drops only its own record from git, its directory already gone or left to the fallback" {
   let exe = binary()
   let dir = @scratch.dir("wt-gone")
@@ -1993,28 +2072,7 @@ async test "worktree remove drops only its own record from git, its directory al
   let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
   let wts : Array[String] = []
   for name in ["gone", "other", "broken"] {
-    let (c, o, e) = run(
-      [
-        "worktree",
-        "create",
-        "--repo",
-        repo,
-        "--name",
-        name,
-        "--branch",
-        "wt-\{name}",
-        "--rev",
-        "HEAD",
-      ],
-      exe~,
-      extra_env=env,
-    )
-    assert_eq((c, e), (0, ""))
-    let a : @core.Answer = @json.from_json(@json.parse(o))
-    guard a is WorktreeCreated(path~) else {
-      fail("expected WorktreeCreated, got \{o}")
-    }
-    wts.push(path)
+    wts.push(create_worktree(exe, env, repo, name, "wt-\{name}"))
   }
   let (gone, other, broken) = (wts[0], wts[1], wts[2])
   @fs.remove(gone, recursive=true)
@@ -2036,12 +2094,7 @@ async test "worktree remove drops only its own record from git, its directory al
   }
   assert_false(@fs.exists(broken))
   assert_eq(@fs.readdir("\{wt_root}/.meta").length(), 1)
-  let listed = @process.run(
-    "git",
-    ["-C", repo, "worktree", "list", "--porcelain"],
-    stdout=Collect,
-    stderr=Collect,
-  ).stdout_text()
+  let listed = git_worktrees(repo)
   assert_false(listed.contains(gone), msg=listed)
   assert_false(listed.contains(broken), msg=listed)
   assert_true(listed.contains(other), msg=listed)
