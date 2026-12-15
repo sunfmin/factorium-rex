@@ -1606,12 +1606,10 @@ async test "worktree clear propagates Rex failures, list prunes stale meta, remo
   assert_true(@fs.exists(term_rec2))
 
   // 3. `worktree remove` keeps terminal cleanup best-effort (even when Rex is unreachable)
-  // and falls back to recursive removal + `git worktree prune` when `git worktree remove` fails.
-  let git_log = "\{dir}/git.log"
+  // and falls back to recursive removal when `git worktree remove` fails.
   let fake_git = "\{dir}/fake-git.sh"
   let fake_git_body =
     $|#!/bin/sh
-    $|echo "$*" >> "\{git_log}"
     $|case " $* " in
     $|  *" worktree remove "*)
     $|    echo "simulated git worktree remove failure" >&2
@@ -1634,7 +1632,6 @@ async test "worktree clear propagates Rex failures, list prunes stale meta, remo
   assert_eq((cr, er), (0, ""))
   assert_eq(@json.parse(or_), { "ok": true })
   assert_false(@fs.exists(wt_keep))
-  assert_true(@fs.read_text(git_log).contains("worktree prune"))
   assert_eq(@fs.readdir("\{wt_root}/.meta").length(), 0)
 
   @fs.remove(dir, recursive=true, allow_missing=true)
@@ -1992,34 +1989,64 @@ async test "worktree --help says remove refuses uncommitted changes and --force 
 }
 
 ///|
-async test "worktree remove of a worktree whose directory is already gone finishes the removal" {
+async test "worktree remove drops only its own record from git, its directory already gone or left to the fallback" {
   let exe = binary()
   let (dir, script, repo, wt_root) = fake_env("wt-gone")
   let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
-  let (c1, o1, e1) = run(
-    [
-      "worktree", "create", "--repo", repo, "--name", "gone", "--branch", "wt-gone",
-      "--rev", "HEAD",
-    ],
-    exe~,
-    extra_env=env,
-  )
-  assert_eq((c1, e1), (0, ""))
-  let a1 : @core.Answer = @json.from_json(@json.parse(o1))
-  guard a1 is WorktreeCreated(path=wt) else {
-    fail("expected WorktreeCreated, got \{o1}")
+  let wts : Array[String] = []
+  for name in ["gone", "other", "broken"] {
+    let (c, o, e) = run(
+      [
+        "worktree",
+        "create",
+        "--repo",
+        repo,
+        "--name",
+        name,
+        "--branch",
+        "wt-\{name}",
+        "--rev",
+        "HEAD",
+      ],
+      exe~,
+      extra_env=env,
+    )
+    assert_eq((c, e), (0, ""))
+    let a : @core.Answer = @json.from_json(@json.parse(o))
+    guard a is WorktreeCreated(path~) else {
+      fail("expected WorktreeCreated, got \{o}")
+    }
+    wts.push(path)
   }
-  @fs.remove(wt, recursive=true)
+  let (gone, other, broken) = (wts[0], wts[1], wts[2])
+  @fs.remove(gone, recursive=true)
+  @fs.remove(other, recursive=true)
+  // Without its `.git` file git refuses to remove it while it is on disk.
+  @fs.remove("\{broken}/.git")
 
-  // No `--force`: a tree already gone has nothing uncommitted to keep.
-  let (c2, o2, e2) = run(
-    ["worktree", "remove", "--path", wt],
-    exe~,
-    extra_env=env,
-  )
-  assert_eq((c2, e2), (0, ""), msg=o2)
-  assert_eq(@json.parse(o2), { "ok": true })
-  assert_eq(@fs.readdir("\{wt_root}/.meta").length(), 0)
+  // `gone` twice: no `--force`, as a tree already gone has nothing uncommitted
+  // to keep, and a path git holds no record of is a success.
+  for
+    args in [
+      ["worktree", "remove", "--path", gone],
+      ["worktree", "remove", "--path", gone],
+      ["worktree", "remove", "--path", broken, "--force"],
+    ] {
+    let (c, o, e) = run(args, exe~, extra_env=env)
+    assert_eq((c, e), (0, ""), msg=o)
+    assert_eq(@json.parse(o), { "ok": true })
+  }
+  assert_false(@fs.exists(broken))
+  assert_eq(@fs.readdir("\{wt_root}/.meta").length(), 1)
+  let listed = @process.run(
+    "git",
+    ["-C", repo, "worktree", "list", "--porcelain"],
+    stdout=Collect,
+    stderr=Collect,
+  ).stdout_text()
+  assert_false(listed.contains(gone), msg=listed)
+  assert_false(listed.contains(broken), msg=listed)
+  assert_true(listed.contains(other), msg=listed)
 
   @fs.remove(dir, recursive=true, allow_missing=true)
 }
