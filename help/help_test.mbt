@@ -706,3 +706,10 @@ test "a help: link must name a topic; a malformed one is not a link" {
   assert_eq(faults.length(), 1)
   assert_true(faults[0].contains("the link `help:gone` names no topic"))
 }
+
+///|
+test "nullable writes an option's value, or null, never MoonBit's array form" {
+  assert_eq(@help.nullable(Some(4)), Json::number(4))
+  assert_eq(@help.nullable((None : Int32?)), Json::null())
+  assert_eq(@help.nullable(Some("a")), Json::string("a"))
+}
