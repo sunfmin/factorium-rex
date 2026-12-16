@@ -659,3 +659,57 @@ test "check reports invalid request field declarations" {
     "`--tag <tag>` of `tool work`: its key `command` is the request's tag", "`--host <host>` of `tool work`: no verb `ghost`; its verbs are `start`",
   ])
 }
+
+///|
+test "parse answers --help or -h with the index, or the help of the command it follows, and refuses a faulty manual" {
+  let help = tool()
+  match help.parse(["--help"]) {
+    @help.Answer(text) => assert_eq(text, help.index())
+    _ => fail("expected the index")
+  }
+  match help.parse(["go", "-h"]) {
+    @help.Answer(text) => assert_eq(text, help.command_help("go"))
+    _ => fail("expected go's help")
+  }
+  match help.parse(["--help", "go"]) {
+    @help.Answer(text) => assert_eq(text, help.command_help("go"))
+    _ => fail("expected go's help")
+  }
+  match help.parse(["go", "--", "--help"]) {
+    @help.Answer(_) =>
+      fail("a --help after -- is an argument, not a request for help")
+    _ => ()
+  }
+  let faulty = @help.Help::new("tool", text="Codes: {table:nosuch}.", commands=[
+    Go([]),
+  ])
+  match faulty.parse(["--help"]) {
+    @help.Refused(why) => assert_true(why.contains("nosuch"))
+    _ => fail("expected Refused")
+  }
+}
+
+///|
+test "a help: link must name a topic; a malformed one is not a link" {
+  let faults = try {
+    @help.check(
+      @help.Help::new(
+        "tool",
+        text="See [words](help:words), [gone](help:gone) and [odd](help:a b).",
+        commands=[Go([])],
+      ).topic(@help.Topic::new("words", "Terms live in one place.")),
+    )
+    []
+  } catch {
+    @help.Faults(faults) => faults
+  }
+  assert_eq(faults.length(), 1)
+  assert_true(faults[0].contains("the link `help:gone` names no topic"))
+}
+
+///|
+test "nullable writes an option's value, or null, never MoonBit's array form" {
+  assert_eq(@help.nullable(Some(4)), Json::number(4))
+  assert_eq(@help.nullable((None : Int32?)), Json::null())
+  assert_eq(@help.nullable(Some("a")), Json::string("a"))
+}
