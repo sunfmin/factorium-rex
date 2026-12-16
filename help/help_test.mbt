@@ -161,6 +161,11 @@ test "request_source groups each command's verbs with its own help" {
     ),
   )
   assert_true(src.contains("  DryRun\n"))
+  // A command without verbs closes no verb enum: no stray brace after the last.
+  assert_true(
+    src.contains("  Ping\n}\n\n///|\n/// The request as JSON"),
+    msg=src,
+  )
 }
 
 ///|

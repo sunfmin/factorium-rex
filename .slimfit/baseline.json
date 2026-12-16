@@ -1,13 +1,13 @@
 {
   "suites": {
     "moonbit": {
-      "prod_lines": 3436,
-      "test_lines": 3075,
-      "tests": 53,
+      "prod_lines": 3416,
+      "test_lines": 3204,
+      "tests": 59,
       "failures": 0,
       "test_seconds": 0.658,
-      "covered_lines": 751,
-      "uncovered_lines": 643
+      "covered_lines": 757,
+      "uncovered_lines": 630
     }
   },
   "loosened": [
@@ -31,6 +31,13 @@
       "from": 0.0,
       "to": 1.0,
       "reason": "service/service.mbt:638 (allow_missing=true vs false in handle_worktree_remove) is immediately guarded by @fs.exists(path) on line 636; allow_missing=false can only fail with NotFound under a concurrent deletion TOCTOU race between lines 636 and 638, which cannot be triggered deterministically without flaky race tests, while allow_missing=true preserves concurrent-remove idempotency (factorium-rex#23)"
+    },
+    {
+      "suite": "moonbit",
+      "metric": "survived_mutants",
+      "from": 0.0,
+      "to": 2.0,
+      "reason": "factorium-rex#15: scratch.mbt's two survivors (OS is Windows_NT -> false; /bin/rm exists -> true) change only Windows or a host without /bin/rm, and the tests run on macOS and Linux, where each mutant is the code itself"
     }
   ],
   "kept": [],
@@ -79,14 +86,6 @@
     },
     {
       "suite": "moonbit",
-      "file": "cmd/main/main.mbt",
-      "start": 208,
-      "end": 472,
-      "hash": "9451553bed5f42be",
-      "reason": "run through the built program by cmd/main/main_wbtest.mbt's async tests (worktree and terminal round-trip, doctor, --help, the refused command): main's argument parsing and exit, which only the spawned binary runs"
-    },
-    {
-      "suite": "moonbit",
       "file": "service/service.mbt",
       "start": 18,
       "end": 1136,
@@ -132,8 +131,8 @@
   ],
   "measured": {
     "moonbit": {
-      "uncovered_lines": 643,
-      "test_seconds": 3.512
+      "uncovered_lines": 630,
+      "test_seconds": 5.599
     }
   }
 }
