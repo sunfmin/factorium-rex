@@ -1,123 +1,131 @@
 {
+  "suites": {
+    "moonbit": {
+      "prod_lines": 3436,
+      "test_lines": 3075,
+      "tests": 53,
+      "failures": 0,
+      "test_seconds": 0.658,
+      "covered_lines": 751,
+      "uncovered_lines": 643
+    }
+  },
+  "loosened": [
+    {
+      "suite": "moonbit",
+      "metric": "survived_mutants",
+      "from": 0.0,
+      "to": 1.0,
+      "reason": "service/service.mbt:718 (rem < 200L) only caps the final poll sleep before timeout by at most 199ms; asserting a sub-200ms wall-clock margin on a subprocess test under host load would be flaky"
+    },
+    {
+      "suite": "moonbit",
+      "metric": "survived_mutants",
+      "from": 0.0,
+      "to": 1.0,
+      "reason": "service/service.mbt:437 (allow_missing=true vs false in handle_worktree_list) is inside catch { _ => () }, which discards NotFound identically so no input can distinguish them (factorium-rex#15)"
+    },
+    {
+      "suite": "moonbit",
+      "metric": "survived_mutants",
+      "from": 0.0,
+      "to": 1.0,
+      "reason": "service/service.mbt:638 (allow_missing=true vs false in handle_worktree_remove) is immediately guarded by @fs.exists(path) on line 636; allow_missing=false can only fail with NotFound under a concurrent deletion TOCTOU race between lines 636 and 638, which cannot be triggered deterministically without flaky race tests, while allow_missing=true preserves concurrent-remove idempotency (factorium-rex#23)"
+    }
+  ],
   "kept": [],
   "kept_files": [
     {
-      "commits_90d": 8,
-      "commits_total": 8,
+      "suite": "moonbit",
       "file": "service/service.mbt",
       "prod_lines": 887,
-      "reason": "Already a deep module: exposes a single public interface (pub async fn handle(@core.Request) -> @core.Answer) hiding all git/Rex/worktree-meta/run-tracking effects behind it; pure decisions live in core, tests cross the external CLI seam without reaching past the interface, and recent commits reflect initial feature additions plus two consolidation passes rather than architectural churn",
-      "suite": "moonbit"
-    },
-    {
       "commits_90d": 8,
       "commits_total": 8,
+      "reason": "Already a deep module: exposes a single public interface (pub async fn handle(@core.Request) -> @core.Answer) hiding all git/Rex/worktree-meta/run-tracking effects behind it; pure decisions live in core, tests cross the external CLI seam without reaching past the interface, and recent commits reflect initial feature additions plus two consolidation passes rather than architectural churn"
+    },
+    {
+      "suite": "moonbit",
       "file": "core/core.mbt",
       "prod_lines": 507,
-      "reason": "Already a deep pure module: owns the backend CLI wire types (Request, Answer, Refusal, proved 0..=125 ExitCode) and pure domain decisions (plan_window_split, prepare_send_chunks, run-marker/process/OSC-7501/mode-2004 parsing, group-to-window mapping) behind a cohesive zero-I/O interface; core_test.mbt is strictly black-box across the public seam, no pass-through wrappers exist, and the 8 commits in 90d were initial feature builds (v0.1.0..v0.1.4) rather than interface churn",
-      "suite": "moonbit"
+      "commits_90d": 8,
+      "commits_total": 8,
+      "reason": "Already a deep pure module: owns the backend CLI wire types (Request, Answer, Refusal, proved 0..=125 ExitCode) and pure domain decisions (plan_window_split, prepare_send_chunks, run-marker/process/OSC-7501/mode-2004 parsing, group-to-window mapping) behind a cohesive zero-I/O interface; core_test.mbt is strictly black-box across the public seam, no pass-through wrappers exist, and the 8 commits in 90d were initial feature builds (v0.1.0..v0.1.4) rather than interface churn"
     },
     {
-      "commits_90d": 5,
-      "commits_total": 5,
+      "suite": "moonbit",
       "file": "cmd/main/main.mbt",
       "prod_lines": 429,
-      "reason": "Already a deep, cohesive CLI adapter at the external binary seam: exports no public MoonBit symbols, co-locates the declarative @help.Command manual schema with argv-to-@core.Request parsing and JSON/exit-code dispatch into @service.handle, is tested strictly through the built binary in main_wbtest.mbt (plus @help.check), and its 5 commits in 90d were initial CLI verb/help additions rather than structural churn",
-      "suite": "moonbit"
-    }
-  ],
-  "kept_levels": [
-    {
-      "level": 758.0,
-      "metric": "uncovered_lines",
-      "reason": "covered the 6 core/core.mbt spans (below split, window skip, missing rect/windows, unknown direction, non-object last_exit) bringing uncovered_lines from 758 to 744; the remaining rise over 731 is new service/service.mbt code from #10/#12/#13 (signal/stale-run cleanup, one-session window/split layout, error propagation) tested through the built binary by cmd/main/main_wbtest.mbt (unseen by in-process coverage)",
-      "suite": "moonbit"
-    },
-    {
-      "level": 3.715,
-      "metric": "test_seconds",
-      "reason": "cached binary() build (1 instead of 16 moon build runs), skipped unused git init in non-git tests, and parallelized signal and run-timeout cases to bring test_seconds from 3.715s to ~2.7s; remaining ~2.7s reflects two irreducible 1s timeout/stability integration tests (terminal run --timeout 1 and terminal ready/deliver stability+timeout+queued fallback) plus end-to-end subprocess coverage added by #8/#10/#12/#13 (growing from 11 to 26 tests)",
-      "suite": "moonbit"
-    }
-  ],
-  "kept_mutants": [
-    {
-      "hash": "8be95e5d2ca9a424",
-      "mutant": "service/service.mbt: replace true with false in sweep_stale_runs [m-e53627d7be859ed0]",
-      "reason": "allow_missing=true vs false is inside catch { _ => () }, which discards every error including missing-file ENOENT, so no input can distinguish them",
-      "suite": "moonbit"
-    },
-    {
-      "hash": "7b05cf59ee5a6f12",
-      "mutant": "help/request.mbt: replace word == \"\" with false in pascal [m-dd9f7dfd12e9983c]",
-      "reason": "Equivalent: an empty word slices to \"\" by word[:1] and word[1:] as well (measured: pascal(\"a--b-\") is \"AB\" without the branch), so no input tells them apart; the file is tide-cli skeleton code, kept as generated",
-      "suite": "moonbit"
+      "commits_90d": 5,
+      "commits_total": 5,
+      "reason": "Already a deep, cohesive CLI adapter at the external binary seam: exports no public MoonBit symbols, co-locates the declarative @help.Command manual schema with argv-to-@core.Request parsing and JSON/exit-code dispatch into @service.handle, is tested strictly through the built binary in main_wbtest.mbt (plus @help.check), and its 5 commits in 90d were initial CLI verb/help additions rather than structural churn"
     }
   ],
   "kept_spans": [
     {
-      "end": 80,
+      "suite": "moonbit",
       "file": "help/markdown.mbt",
-      "hash": "401072e7eb2f26eb",
-      "reason": "generated by tide-cli (cannot edit without failing tide-cli doctor): heading-nesting fault branches in nest() only trigger on malformed help markdown, whereas factorium-rex manual is valid (verified by cmd/main/main_wbtest.mbt::the manual is whole)",
       "start": 70,
-      "suite": "moonbit"
+      "end": 80,
+      "hash": "401072e7eb2f26eb",
+      "reason": "generated by tide-cli (cannot edit without failing tide-cli doctor): heading-nesting fault branches in nest() only trigger on malformed help markdown, whereas factorium-rex manual is valid (verified by cmd/main/main_wbtest.mbt::the manual is whole)"
     },
     {
-      "end": 36,
+      "suite": "moonbit",
       "file": "output/output.mbt",
-      "hash": "afe3336214b3eeaf",
-      "reason": "run through the built program by cmd/main/main_wbtest.mbt tests (--version, --help, doctor, worktree and terminal round-trip, unknown command refusal); refuse is generated by tide-cli (cannot edit without failing tide-cli doctor)",
       "start": 11,
-      "suite": "moonbit"
+      "end": 36,
+      "hash": "afe3336214b3eeaf",
+      "reason": "run through the built program by cmd/main/main_wbtest.mbt tests (--version, --help, doctor, worktree and terminal round-trip, unknown command refusal); refuse is generated by tide-cli (cannot edit without failing tide-cli doctor)"
     },
     {
-      "end": 472,
+      "suite": "moonbit",
       "file": "cmd/main/main.mbt",
-      "hash": "9451553bed5f42be",
-      "reason": "run through the built program by cmd/main/main_wbtest.mbt's async tests (worktree and terminal round-trip, doctor, --help, the refused command): main's argument parsing and exit, which only the spawned binary runs",
       "start": 208,
-      "suite": "moonbit"
+      "end": 472,
+      "hash": "9451553bed5f42be",
+      "reason": "run through the built program by cmd/main/main_wbtest.mbt's async tests (worktree and terminal round-trip, doctor, --help, the refused command): main's argument parsing and exit, which only the spawned binary runs"
+    },
+    {
+      "suite": "moonbit",
+      "file": "service/service.mbt",
+      "start": 18,
+      "end": 1136,
+      "hash": "3a400de8c35a6b89",
+      "reason": "run through the built program by cmd/main/main_wbtest.mbt's async tests (doctor, worktree create/list/set/clear/remove, terminal open/run/list/screen/ready/deliver/send against real git and a fake rex, signal and failure cases): handle and everything under it run only in the spawned binary, which coverage does not record"
     }
   ],
-  "loosened": [
+  "kept_mutants": [
     {
-      "from": 0.0,
-      "metric": "survived_mutants",
-      "reason": "service/service.mbt:718 (rem < 200L) only caps the final poll sleep before timeout by at most 199ms; asserting a sub-200ms wall-clock margin on a subprocess test under host load would be flaky",
       "suite": "moonbit",
-      "to": 1.0
+      "mutant": "service/service.mbt: replace true with false in sweep_stale_runs [m-e53627d7be859ed0]",
+      "hash": "8be95e5d2ca9a424",
+      "reason": "allow_missing=true vs false is inside catch { _ => () }, which discards every error including missing-file ENOENT, so no input can distinguish them"
     },
     {
-      "from": 0.0,
-      "metric": "survived_mutants",
-      "reason": "service/service.mbt:437 (allow_missing=true vs false in handle_worktree_list) is inside catch { _ => () }, which discards NotFound identically so no input can distinguish them (factorium-rex#15)",
       "suite": "moonbit",
-      "to": 1.0
+      "mutant": "help/request.mbt: replace word == \"\" with false in pascal [m-dd9f7dfd12e9983c]",
+      "hash": "7b05cf59ee5a6f12",
+      "reason": "Equivalent: an empty word slices to \"\" by word[:1] and word[1:] as well (measured: pascal(\"a--b-\") is \"AB\" without the branch), so no input tells them apart; the file is tide-cli skeleton code, kept as generated"
+    }
+  ],
+  "kept_levels": [
+    {
+      "suite": "moonbit",
+      "metric": "uncovered_lines",
+      "level": 758.0,
+      "reason": "covered the 6 core/core.mbt spans (below split, window skip, missing rect/windows, unknown direction, non-object last_exit) bringing uncovered_lines from 758 to 744; the remaining rise over 731 is new service/service.mbt code from #10/#12/#13 (signal/stale-run cleanup, one-session window/split layout, error propagation) tested through the built binary by cmd/main/main_wbtest.mbt (unseen by in-process coverage)"
     },
     {
-      "from": 0.0,
-      "metric": "survived_mutants",
-      "reason": "service/service.mbt:638 (allow_missing=true vs false in handle_worktree_remove) is immediately guarded by @fs.exists(path) on line 636; allow_missing=false can only fail with NotFound under a concurrent deletion TOCTOU race between lines 636 and 638, which cannot be triggered deterministically without flaky race tests, while allow_missing=true preserves concurrent-remove idempotency (factorium-rex#23)",
       "suite": "moonbit",
-      "to": 1.0
+      "metric": "test_seconds",
+      "level": 3.715,
+      "reason": "cached binary() build (1 instead of 16 moon build runs), skipped unused git init in non-git tests, and parallelized signal and run-timeout cases to bring test_seconds from 3.715s to ~2.7s; remaining ~2.7s reflects two irreducible 1s timeout/stability integration tests (terminal run --timeout 1 and terminal ready/deliver stability+timeout+queued fallback) plus end-to-end subprocess coverage added by #8/#10/#12/#13 (growing from 11 to 26 tests)"
     }
   ],
   "measured": {
     "moonbit": {
-      "test_seconds": 3.512,
-      "uncovered_lines": 643
-    }
-  },
-  "suites": {
-    "moonbit": {
-      "covered_lines": 751,
-      "failures": 0,
-      "prod_lines": 3436,
-      "test_lines": 3075,
-      "test_seconds": 0.658,
-      "tests": 53,
-      "uncovered_lines": 643
+      "uncovered_lines": 643,
+      "test_seconds": 3.512
     }
   }
 }
