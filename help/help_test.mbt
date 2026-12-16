@@ -659,3 +659,32 @@ test "check reports invalid request field declarations" {
     "`--tag <tag>` of `tool work`: its key `command` is the request's tag", "`--host <host>` of `tool work`: no verb `ghost`; its verbs are `start`",
   ])
 }
+
+///|
+test "parse answers --help or -h with the index, or the help of the command it follows, and refuses a faulty manual" {
+  let help = tool()
+  match help.parse(["--help"]) {
+    @help.Answer(text) => assert_eq(text, help.index())
+    _ => fail("expected the index")
+  }
+  match help.parse(["go", "-h"]) {
+    @help.Answer(text) => assert_eq(text, help.command_help("go"))
+    _ => fail("expected go's help")
+  }
+  match help.parse(["--help", "go"]) {
+    @help.Answer(text) => assert_eq(text, help.command_help("go"))
+    _ => fail("expected go's help")
+  }
+  match help.parse(["go", "--", "--help"]) {
+    @help.Answer(_) =>
+      fail("a --help after -- is an argument, not a request for help")
+    _ => ()
+  }
+  let faulty = @help.Help::new("tool", text="Codes: {table:nosuch}.", commands=[
+    Go([]),
+  ])
+  match faulty.parse(["--help"]) {
+    @help.Refused(why) => assert_true(why.contains("nosuch"))
+    _ => fail("expected Refused")
+  }
+}
