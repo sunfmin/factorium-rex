@@ -92,6 +92,14 @@
       "end": 1136,
       "hash": "3a400de8c35a6b89",
       "reason": "run through the built program by cmd/main/main_wbtest.mbt's async tests (doctor, worktree create/list/set/clear/remove, terminal open/run/list/screen/ready/deliver/send against real git and a fake rex, signal and failure cases): handle and everything under it run only in the spawned binary, which coverage does not record"
+    },
+    {
+      "suite": "moonbit",
+      "file": "cmd/main/main.mbt",
+      "start": 210,
+      "end": 474,
+      "hash": "9451553bed5f42be",
+      "reason": "run through the built program by cmd/main/main_wbtest.mbt's async tests (worktree and terminal round-trip, doctor, --help, --version, the refused command): main's argument parsing and exit, which only the spawned binary runs"
     }
   ],
   "kept_mutants": [
