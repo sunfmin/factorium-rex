@@ -688,3 +688,21 @@ test "parse answers --help or -h with the index, or the help of the command it f
     _ => fail("expected Refused")
   }
 }
+
+///|
+test "a help: link must name a topic; a malformed one is not a link" {
+  let faults = try {
+    @help.check(
+      @help.Help::new(
+        "tool",
+        text="See [words](help:words), [gone](help:gone) and [odd](help:a b).",
+        commands=[Go([])],
+      ).topic(@help.Topic::new("words", "Terms live in one place.")),
+    )
+    []
+  } catch {
+    @help.Faults(faults) => faults
+  }
+  assert_eq(faults.length(), 1)
+  assert_true(faults[0].contains("the link `help:gone` names no topic"))
+}
