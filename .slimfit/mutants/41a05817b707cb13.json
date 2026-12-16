@@ -1,0 +1,34 @@
+{
+  "tree": "7c4349aa82c533b356fda4dbc61b534aab56c95c+276149b83d333d99",
+  "picker": "codex:01a2808b-260e-7780-ab8e-b77a687a37d3:default",
+  "author": "claude-code:5f7f586b-59e0-501e-9869-a9eba78e361c:opus",
+  "picks": {
+    "moonbit": [
+      {
+        "name": "scratch/scratch.mbt:36:6: replace @env.get_env_var(\"OS\") is Some(\"Windows_NT\") with false in dir [m-6b4a08053555e732]",
+        "why": "A Unix test run would miss Windows taking the /bin/sh path instead of using the native temporary directory.",
+        "outcome": "survived",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "scratch/scratch.mbt:50:31: replace true with false in dir [m-4f97de304981ab0b]",
+        "why": "The added tests create directories successfully and may miss a failed mktemp bypassing the diagnostic built from stderr.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "scratch/scratch.mbt:68:15: replace @fs.exists(\"/bin/rm\") with true in remove [m-b448c624a4c3f3ce]",
+        "why": "The empty-PATH test exercises /bin/rm on Unix and leaves the PATH fallback untested on hosts that lack it.",
+        "outcome": "survived",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "help/request.mbt:277:8: replace verbed with true in Help::request_source [m-4fa20c93c43e1a95]",
+        "why": "Checks for expected declarations and JSON arms could miss the stray closing brace emitted for a command without verbs.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      }
+    ]
+  },
+  "added_lines": 76
+}
