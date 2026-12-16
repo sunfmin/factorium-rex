@@ -37,14 +37,6 @@
   "kept_files": [
     {
       "suite": "moonbit",
-      "file": "service/service.mbt",
-      "prod_lines": 887,
-      "commits_90d": 8,
-      "commits_total": 8,
-      "reason": "Already a deep module: exposes a single public interface (pub async fn handle(@core.Request) -> @core.Answer) hiding all git/Rex/worktree-meta/run-tracking effects behind it; pure decisions live in core, tests cross the external CLI seam without reaching past the interface, and recent commits reflect initial feature additions plus two consolidation passes rather than architectural churn"
-    },
-    {
-      "suite": "moonbit",
       "file": "core/core.mbt",
       "prod_lines": 507,
       "commits_90d": 8,
@@ -58,6 +50,14 @@
       "commits_90d": 5,
       "commits_total": 5,
       "reason": "Already a deep, cohesive CLI adapter at the external binary seam: exports no public MoonBit symbols, co-locates the declarative @help.Command manual schema with argv-to-@core.Request parsing and JSON/exit-code dispatch into @service.handle, is tested strictly through the built binary in main_wbtest.mbt (plus @help.check), and its 5 commits in 90d were initial CLI verb/help additions rather than structural churn"
+    },
+    {
+      "suite": "moonbit",
+      "file": "service/service.mbt",
+      "prod_lines": 1005,
+      "commits_90d": 16,
+      "commits_total": 16,
+      "reason": "Still a deep module: its whole interface is one pub async fn handle(@core.Request) -> @core.Answer, behind which every git, Rex, worktree-meta and run-record effect is hidden; pure decisions stay in core, and the tests cross only the built binary's seam. The 16 commits in 90 days are behaviour added or fixed behind that one interface (worktree remove refusing uncommitted work, own-path git records, one Rex session per host, signal cleanup, atomic deliver), not interface churn. Splitting worktree and terminal handling into two packages would move code without hiding anything more"
     }
   ],
   "kept_spans": [
