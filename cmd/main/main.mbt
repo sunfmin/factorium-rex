@@ -98,7 +98,7 @@ impl @help.Command for Command with fn help(self) {
               "open", "Opens a non-focused Rex split (labelled `--title`) in session `factorium`, window for `--group` (default `watch`), running `--command`.",
             ),
             (
-              "run", "Runs `--command` in a non-focused Rex split in session `factorium`, window for `--group` (default `watch`), waits for exit or `--timeout`, captures output, and closes the block when it finishes or is ended (SIGTERM, SIGINT, SIGHUP).",
+              "run", "Runs `--command` in a non-focused Rex split in session `factorium`, window for `--group` (default `watch`), waits for exit or `--timeout`, captures output, and closes the block when it finishes or is ended (SIGTERM, SIGINT, SIGHUP). `exit_code` is the command's own: the line runs by `/bin/sh -c`, its exit status passed back, so `exec env 'VAR=…' cmd` and `exit 3` both answer that code. When `--timeout` passes, the block is closed, the command gets SIGHUP, and the answer is `exit_code: null, timed_out: true` with the screen so far.",
             ),
             (
               "ready", "Waits for `--handle` to be running and settled (or report OSC 7501 `idle`).",
@@ -128,7 +128,7 @@ impl @help.Command for Command with fn help(self) {
           ),
           @help.Arg::option(
             "command",
-            help="Command line to run (for `open` or `run`).",
+            help="Command line to run, by `/bin/sh -c` in `--dir` (for `open` or `run`).",
             value_name="LINE",
           ),
           @help.Arg::option(
