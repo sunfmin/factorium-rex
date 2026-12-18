@@ -457,10 +457,18 @@ test "parse refuses unlisted positional and option values and argparse failures"
   match help.parse(["work", "bogus", "--mode", "bad"]) {
     @help.Refused(why) =>
       assert_eq(
-        why, "`<verb>` takes `start`, `stop`, not `bogus`; `--mode` takes `fast`, `slow`, not `bad`",
+        why, "`<verb>` takes `start`, `stop`, not `bogus`; `--mode` takes `fast`, `slow`, not `bad`; run `tool work --help`",
       )
     _ => fail("expected Refused")
   }
+  match help.parse(["work", "start", "--unknown"]) {
+    @help.Refused(why) => {
+      assert_true(why.contains("--unknown"))
+      assert_true(why.has_suffix("; run `tool work --help`"))
+    }
+    _ => fail("expected Refused")
+  }
+  assert_eq(help.command_named(["nosuch", "--", "work"]), None)
   match help.parse(["nosuch"]) {
     @help.Refused(why) => {
       assert_false(why.has_prefix("error: "))

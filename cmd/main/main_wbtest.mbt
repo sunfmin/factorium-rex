@@ -101,7 +101,6 @@ async fn fake_env(
   let close_log = "\{dir}/closed.log"
   let events_log = "\{dir}/events.log"
   let send_log = "\{dir}/send.bin"
-  let chunk_tmp = "\{dir}/chunk.tmp"
   let body =
     $|#!/bin/sh
     $|if [ "$1" = "-S" ]; then shift 2; fi
@@ -202,14 +201,12 @@ async fn fake_env(
     $|      exit 1
     $|    fi
     $|    if [ "$#" -eq 5 ]; then
-    $|      cat > "\{chunk_tmp}"
-    $|      n=$(wc -c < "\{chunk_tmp}" | tr -d ' ')
+    $|      n=$(tee -a "\{send_log}" | wc -c)
     $|      if [ "$n" -gt 512 ]; then
     $|        echo "send chunk exceeded 512 bytes: $n" >&2
     $|        exit 1
     $|      fi
-    $|      cat "\{chunk_tmp}" >> "\{send_log}"
-    $|      echo "STDIN:$n" >> "\{events_log}"
+    $|      printf 'STDIN:%d\{"\\n"}' "$n" >> "\{events_log}"
     $|    elif [ "$#" -eq 6 ]; then
     $|      echo "RAW:$6" >> "\{events_log}"
     $|    else
@@ -888,8 +885,6 @@ async fn with_stateful_rex(
   let state_path = "\{dir}/state.json"
   let req_fifo = "\{dir}/rex-req.fifo"
   let resp_fifo = "\{dir}/rex-resp.fifo"
-  let out_file = "\{dir}/rex-out.txt"
-  let err_file = "\{dir}/rex-err.txt"
   let server_py = "\{dir}/rex-server.py"
   let script = "\{dir}/fake-rex.sh"
   @fs.mkdir(dir, recursive=true, allow_existing=true)
@@ -902,13 +897,11 @@ async fn with_stateful_rex(
     stderr=Collect,
   )
   let py =
-    $|import io, json
+    $|import json
     $|
     $|STATE = "\{state_path}"
     $|REQ = "\{req_fifo}"
     $|RESP = "\{resp_fifo}"
-    $|OUT = "\{out_file}"
-    $|ERR = "\{err_file}"
     $|
     $|def save(st):
     $|    with open(STATE, "w") as f:
@@ -964,7 +957,7 @@ async fn with_stateful_rex(
     $|    sp["before"], sp["after"] = b, a
     $|    return node
     $|
-    $|def handle(args, out_f, err_f):
+    $|def handle(args):
     $|    with open(STATE) as f:
     $|        st = json.load(f)
     $|    if len(args) >= 2 and args[0] == "-S":
@@ -972,27 +965,22 @@ async fn with_stateful_rex(
     $|    cmd = " ".join(args[:2])
     $|    if cmd == "ls --json":
     $|        out = {"sessions": [{"session_id": s["session_id"], "label": s["label"]} for s in st["sessions"]]}
-    $|        print(json.dumps(out), file=out_f)
-    $|        return 0
+    $|        return 0, out
     $|    elif cmd == "api call" and len(args) >= 4 and args[2] == "session.create":
     $|        payload = json.loads(args[3])
     $|        sid = f"session:{st['next_sid']}"
     $|        st["next_sid"] += 1
     $|        st["sessions"].append({"session_id": sid, "label": payload["label"], "windows": []})
     $|        save(st)
-    $|        print(json.dumps({"session_id": sid}), file=out_f)
-    $|        return 0
+    $|        return 0, {"session_id": sid}
     $|    elif cmd == "session inspect":
     $|        s = find_session(st, args[2])
     $|        if not s:
-    $|            print("Error: session not_found", file=err_f)
-    $|            return 1
-    $|        print(json.dumps(s), file=out_f)
-    $|        return 0
+    $|            return 1, "Error: session not_found"
+    $|        return 0, s
     $|    elif cmd == "window new":
     $|        if "--focus=false" not in args:
-    $|            print("missing --focus=false", file=err_f)
-    $|            return 1
+    $|            return 1, "missing --focus=false"
     $|        sid = args[args.index("-s") + 1]
     $|        wlabel = args[args.index("-s") + 2]
     $|        cwd = args[args.index("-c") + 1]
@@ -1012,12 +1000,10 @@ async fn with_stateful_rex(
     $|            }],
     $|        })
     $|        save(st)
-    $|        print(json.dumps({"window_id": wid, "block_id": bid}), file=out_f)
-    $|        return 0
+    $|        return 0, {"window_id": wid, "block_id": bid}
     $|    elif args and args[0] == "split":
     $|        if "--focus=false" not in args:
-    $|            print("missing --focus=false", file=err_f)
-    $|            return 1
+    $|            return 1, "missing --focus=false"
     $|        sid = args[args.index("-s") + 1]
     $|        anchor = args[args.index("-b") + 1]
     $|        cwd = args[args.index("-c") + 1]
@@ -1037,11 +1023,9 @@ async fn with_stateful_rex(
     $|                placed = True
     $|                break
     $|        if not placed:
-    $|            print(f"Error: block {anchor} not_found", file=err_f)
-    $|            return 1
+    $|            return 1, f"Error: block {anchor} not_found"
     $|        save(st)
-    $|        print(json.dumps({"block_id": bid}), file=out_f)
-    $|        return 0
+    $|        return 0, {"block_id": bid}
     $|    elif cmd == "block rename":
     $|        sid = args[args.index("-s") + 1]
     $|        sep = args.index("--")
@@ -1052,7 +1036,7 @@ async fn with_stateful_rex(
     $|                if b["block_id"] == bid:
     $|                    b["label"] = label
     $|        save(st)
-    $|        return 0
+    $|        return 0, None
     $|    elif cmd == "block close":
     $|        bid = args[4]
     $|        st["closed"].append(bid)
@@ -1068,7 +1052,7 @@ async fn with_stateful_rex(
     $|                    kept.append(w)
     $|            s["windows"] = kept
     $|        save(st)
-    $|        return 0
+    $|        return 0, None
     $|    elif cmd == "block call":
     $|        bid, method = args[3], args[6]
     $|        found = None
@@ -1078,30 +1062,22 @@ async fn with_stateful_rex(
     $|                    if b["block_id"] == bid:
     $|                        found = b
     $|        if not found:
-    $|            print("Error: block not_found", file=err_f)
-    $|            return 1
+    $|            return 1, "Error: block not_found"
     $|        if method == "process":
-    $|            print(json.dumps({"last_exit": None, "child": {"cwd": found["cwd"]}}), file=out_f)
-    $|        else:
-    $|            print(json.dumps({"content": ""}), file=out_f)
-    $|        return 0
+    $|            return 0, {"last_exit": None, "child": {"cwd": found["cwd"]}}
+    $|        return 0, {"content": ""}
     $|    else:
-    $|        print(f"unexpected: {args}", file=err_f)
-    $|        return 1
+    $|        return 1, f"unexpected: {args}"
     $|
     $|while True:
     $|    with open(REQ, "rb") as f:
     $|        raw = f.read()
     $|    args = [a.decode("utf-8") for a in raw.split(bytes([0]))[:-1]] if raw else []
-    $|    out_buf = io.StringIO()
-    $|    err_buf = io.StringIO()
-    $|    rc = handle(args, out_buf, err_buf)
-    $|    with open(OUT, "w") as f:
-    $|        f.write(out_buf.getvalue())
-    $|    with open(ERR, "w") as f:
-    $|        f.write(err_buf.getvalue())
+    $|    rc, reply = handle(args)
     $|    with open(RESP, "w") as f:
     $|        print(rc, file=f)
+    $|        if reply is not None:
+    $|            print(json.dumps(reply) if rc == 0 else reply, file=f)
     $|
   @fs.write_text(server_py, py, create_mode=CreateOrTruncate)
   let sh =
@@ -1111,9 +1087,12 @@ async fn with_stateful_rex(
     $|else
     $|  : > "\{req_fifo}"
     $|fi
-    $|read -r rc < "\{resp_fifo}"
-    $|[ -s "\{out_file}" ] && cat "\{out_file}"
-    $|[ -s "\{err_file}" ] && cat "\{err_file}" >&2
+    $|# The first line is the exit code, followed by JSON on success or an error.
+    $|{
+    $|  read -r rc || exit 1
+    $|  if [ "$rc" != 0 ]; then exec >&2; fi
+    $|  while IFS= read -r line; do printf '%s\{"\\n"}' "$line"; done
+    $|} < "\{resp_fifo}"
     $|exit "$rc"
     $|
   @fs.write_text(script, sh, create_mode=CreateOrTruncate, permission=0o755)
