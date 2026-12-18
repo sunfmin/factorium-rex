@@ -2272,3 +2272,35 @@ async test "worktree remove leaves git no record, the repo given relative or the
   }
   assert_eq(@fs.readdir("\{wt_root}/.meta").length(), 0)
 }
+
+///|
+async test "worktree remove leaves git no record when an older meta record names its repo relative to elsewhere" {
+  let exe = binary()
+  let dir = @fs.realpath(@scratch.dir("wt-old-rel"))
+  defer @async.protect_from_cancel(() => @scratch.remove(dir))
+  let (script, repo, wt_root) = fake_env(dir)
+  let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
+  let path = create_worktree(exe, env, repo, "old", "wt-old")
+  // A record written before `create` kept its repo absolute: `web`, read
+  // from `dir`, names nothing from where `remove` runs.
+  let metas = @fs.readdir("\{wt_root}/.meta")
+  assert_eq(metas.length(), 1)
+  let meta_file = "\{wt_root}/.meta/\{metas[0]}"
+  guard @json.parse(@fs.read_text(meta_file)) is Object(m) else {
+    fail("meta is not an object")
+  }
+  m["repo"] = "web"
+  @fs.write_text(
+    meta_file,
+    Json::object(m).stringify(),
+    create_mode=CreateOrTruncate,
+  )
+  let (c, o, e) = run(
+    ["worktree", "remove", "--path", path],
+    exe~,
+    extra_env=env,
+  )
+  assert_eq((c, e), (0, ""), msg=o)
+  assert_false(@fs.exists(path))
+  assert_false(git_records(repo, path), msg=git_worktrees(repo))
+}
