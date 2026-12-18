@@ -1,0 +1,29 @@
+{
+  "tree": "d56103585c86acddf07de0fdfdf6ff84c54fa7cd+44116bece539f4be",
+  "picker": "codex:01a286b6-d268-7fb0-9281-3dbf99f073f1:default",
+  "author": "claude-code:c1bdb793-75ae-5d7b-9ad0-acbb83a00dec:opus",
+  "picks": {
+    "moonbit": [
+      {
+        "name": "service/service.mbt:622:31: replace && with || in git_common_dir [m-80197ea1ddf36405]",
+        "why": "A failed lookup for a missing worktree can yield an empty repo path without affecting the result because removal tries the stored repo first.",
+        "outcome": "survived",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "service/service.mbt:656:6: replace git_common_dir(path) is Some(common) && common != repo with false in handle_worktree_remove [m-7c7c40667d3d7a3a]",
+        "why": "The added cases all use fresh metadata, so they may miss removal of an existing worktree whose older relative repo entry is unusable from the removal directory.",
+        "outcome": "unviable",
+        "first_outcome": "unviable"
+      },
+      {
+        "name": "service/service.mbt:661:8: replace !removed with true in handle_worktree_remove [m-0992c89fd26505da]",
+        "why": "With two repo candidates, git can be called again after the first removal succeeds, and the final filesystem and git state assertions would miss the extra call.",
+        "outcome": null,
+        "first_outcome": "survived",
+        "gone": true
+      }
+    ]
+  },
+  "added_lines": 26
+}

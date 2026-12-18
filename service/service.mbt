@@ -656,14 +656,13 @@ async fn handle_worktree_remove(path : String, force~ : Bool) -> @core.Answer {
   if git_common_dir(path) is Some(common) && common != repo {
     repos.push(common)
   }
-  let mut removed = false
+  // Each repo is tried: one that is not the worktree's refuses harmlessly.
   for r in repos {
-    if !removed {
-      removed = git_worktree_remove(r, path)
-    }
+    let _ = git_worktree_remove(r, path)
   }
+  // Still on disk: git removed nothing.
   let exists = @fs.exists(path) catch { _ => false }
-  if !removed && exists {
+  if exists {
     @fs.remove(path, recursive=true, allow_missing=true) catch {
       err => return @core.Answer::backend("remove \{path}: \{err}")
     }
