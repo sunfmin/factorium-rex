@@ -52,14 +52,16 @@ test "an argument without help is a fault, the tool's or its command's" {
   let help = tool(args=[@help.Arg::flag("loud", help=" ")], cmd_args=[
     @help.Arg::flag("fast", help=""),
   ])
-  let faults = try {
+  let (faults, shown) = try {
     @help.check(help)
-    []
+    ([], "")
   } catch {
-    @help.Faults(faults) => faults
+    @help.Faults(faults) as err => (faults, Show::to_string(err))
   }
   assert_true(faults.contains("`--fast` of `tool go` has no help"))
   assert_true(faults.contains("`--loud` of `tool` has no help"))
+  assert_eq(faults.length(), 2)
+  assert_eq(shown, faults.join("\n"))
 }
 
 ///|
@@ -717,4 +719,18 @@ test "nullable writes an option's value, or null, never MoonBit's array form" {
   assert_eq(@help.nullable(Some(4)), Json::number(4))
   assert_eq(@help.nullable((None : Int32?)), Json::null())
   assert_eq(@help.nullable(Some("a")), Json::string("a"))
+}
+
+///|
+test "multiline value help indents continuation lines under the item and keeps blank lines bare" {
+  let help = tool(cmd_args=[
+    @help.Arg::option("mode", help="Mode.", values=[
+      ("fast", "Runs fast.\n\nSkips extras."),
+    ]),
+  ])
+  let text = help.command_help("go")
+  assert_true(
+    text.contains("    - `fast`: Runs fast.\n\n      Skips extras.\n"),
+    msg=text,
+  )
 }

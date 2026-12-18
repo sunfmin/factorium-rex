@@ -2,8 +2,16 @@
 let cached_exe : Ref[String?] = { val: None, }
 
 ///|
+let build_mutex : @async.Mutex = @async.Mutex()
+
+///|
 /// The binary built for native: the path of its executable, cached across tests.
 async fn binary() -> String {
+  if cached_exe.val is Some(path) {
+    return path
+  }
+  build_mutex.acquire()
+  defer build_mutex.release()
   if cached_exe.val is Some(path) {
     return path
   }
@@ -66,32 +74,23 @@ async fn fake_env(
     @fs.mkdir(repo, recursive=true, allow_existing=true)
     let _ = @process.run(
       "git",
-      ["-C", repo, "init", "-q"],
-      stdout=Collect,
-      stderr=Collect,
-    )
-    let _ = @process.run(
-      "git",
-      ["-C", repo, "config", "user.email", "t@t.test"],
-      stdout=Collect,
-      stderr=Collect,
-    )
-    let _ = @process.run(
-      "git",
-      ["-C", repo, "config", "user.name", "Test"],
+      ["-C", repo, "init", "-q", "--template="],
       stdout=Collect,
       stderr=Collect,
     )
     @fs.write_text("\{repo}/README.md", "hello\n", create_mode=CreateOrTruncate)
     let _ = @process.run(
       "git",
-      ["-C", repo, "add", "."],
+      ["-C", repo, "add", "README.md"],
       stdout=Collect,
       stderr=Collect,
     )
     let _ = @process.run(
       "git",
-      ["-C", repo, "commit", "-q", "-m", "init"],
+      [
+        "-C", repo, "-c", "user.email=t@t.test", "-c", "user.name=Test", "commit",
+        "-q", "-m", "init",
+      ],
       stdout=Collect,
       stderr=Collect,
     )
@@ -878,32 +877,44 @@ async test "terminal run closes block and removes marker on SIGTERM, SIGINT, SIG
 }
 
 ///|
-/// Writes a stateful Python fake `rex` script that tracks sessions, windows,
-/// tiled split layout rects, block labels, split history, and closed blocks.
-async fn stateful_rex_env(dir : String) -> (String, String, String) {
+/// Runs `f` with a stateful fake `rex` backed by one persistent Python process
+/// over FIFOs, tracking sessions, windows, tiled split layout rects, block
+/// labels, split history, and closed blocks without cold-starting Python per call.
+async fn with_stateful_rex(
+  dir : String,
+  f : async (String, String, String) -> Unit,
+) -> Unit {
   let wt_root = "\{dir}/worktrees"
   let state_path = "\{dir}/state.json"
-  let script = "\{dir}/fake-rex.py"
+  let req_fifo = "\{dir}/rex-req.fifo"
+  let resp_fifo = "\{dir}/rex-resp.fifo"
+  let out_file = "\{dir}/rex-out.txt"
+  let err_file = "\{dir}/rex-err.txt"
+  let server_py = "\{dir}/rex-server.py"
+  let script = "\{dir}/fake-rex.sh"
   @fs.mkdir(dir, recursive=true, allow_existing=true)
   let init_state = "{\"next_sid\":1,\"next_wid\":1,\"next_bid\":1,\"sessions\":[],\"splits\":[],\"closed\":[]}"
   @fs.write_text(state_path, init_state, create_mode=CreateOrTruncate)
+  let _ = @process.run(
+    "mkfifo",
+    [req_fifo, resp_fifo],
+    stdout=Collect,
+    stderr=Collect,
+  )
   let py =
-    $|#!/usr/bin/env python3
-    $|import json, sys
+    $|import io, json
     $|
     $|STATE = "\{state_path}"
-    $|with open(STATE) as f:
-    $|    st = json.load(f)
+    $|REQ = "\{req_fifo}"
+    $|RESP = "\{resp_fifo}"
+    $|OUT = "\{out_file}"
+    $|ERR = "\{err_file}"
     $|
-    $|def save():
+    $|def save(st):
     $|    with open(STATE, "w") as f:
     $|        json.dump(st, f)
     $|
-    $|args = sys.argv[1:]
-    $|if len(args) >= 2 and args[0] == "-S":
-    $|    args = args[2:]
-    $|
-    $|def find_session(sid):
+    $|def find_session(st, sid):
     $|    for s in st["sessions"]:
     $|        if s["session_id"] == sid or s["label"] == sid:
     $|            return s
@@ -953,120 +964,172 @@ async fn stateful_rex_env(dir : String) -> (String, String, String) {
     $|    sp["before"], sp["after"] = b, a
     $|    return node
     $|
-    $|cmd = " ".join(args[:2])
-    $|if cmd == "ls --json":
-    $|    out = {"sessions": [{"session_id": s["session_id"], "label": s["label"]} for s in st["sessions"]]}
-    $|    print(json.dumps(out))
-    $|elif cmd == "api call" and len(args) >= 4 and args[2] == "session.create":
-    $|    payload = json.loads(args[3])
-    $|    sid = f"session:{st['next_sid']}"
-    $|    st["next_sid"] += 1
-    $|    st["sessions"].append({"session_id": sid, "label": payload["label"], "windows": []})
-    $|    save()
-    $|    print(json.dumps({"session_id": sid}))
-    $|elif cmd == "session inspect":
-    $|    s = find_session(args[2])
-    $|    if not s:
-    $|        print("Error: session not_found", file=sys.stderr)
-    $|        sys.exit(1)
-    $|    print(json.dumps(s))
-    $|elif cmd == "window new":
-    $|    if "--focus=false" not in args:
-    $|        print("missing --focus=false", file=sys.stderr)
-    $|        sys.exit(1)
-    $|    sid = args[args.index("-s") + 1]
-    $|    wlabel = args[args.index("-s") + 2]
-    $|    cwd = args[args.index("-c") + 1]
-    $|    s = find_session(sid)
-    $|    wid = f"window:{st['next_wid']}"
-    $|    st["next_wid"] += 1
-    $|    bid = f"block:{st['next_bid']}"
-    $|    st["next_bid"] += 1
-    $|    s["windows"].append({
-    $|        "window_id": wid,
-    $|        "label": wlabel,
-    $|        "focused_block_id": bid,
-    $|        "layers": [{
-    $|            "kind": "tiled",
-    $|            "layout": {"rect": [0.0, 0.0, 1.0, 1.0], "block_id": bid},
-    $|            "blocks": [{"block_id": bid, "label": "shell", "cwd": cwd}],
-    $|        }],
-    $|    })
-    $|    save()
-    $|    print(json.dumps({"window_id": wid, "block_id": bid}))
-    $|elif args and args[0] == "split":
-    $|    if "--focus=false" not in args:
-    $|        print("missing --focus=false", file=sys.stderr)
-    $|        sys.exit(1)
-    $|    sid = args[args.index("-s") + 1]
-    $|    anchor = args[args.index("-b") + 1]
-    $|    cwd = args[args.index("-c") + 1]
-    $|    direction = [a.split("=", 1)[1] for a in args if a.startswith("--split=")][0]
-    $|    label = [a.split("=", 1)[1] for a in args if a.startswith("--label=")][0]
-    $|    s = find_session(sid)
-    $|    bid = f"block:{st['next_bid']}"
-    $|    st["next_bid"] += 1
-    $|    placed = False
-    $|    for w in s["windows"]:
-    $|        layer = w["layers"][0]
-    $|        ok, layout = split_node(layer["layout"], anchor, direction, bid)
-    $|        if ok:
-    $|            layer["layout"] = layout
-    $|            layer["blocks"].append({"block_id": bid, "label": label, "cwd": cwd})
-    $|            st["splits"].append({"window": w["label"], "anchor": anchor, "direction": direction, "block": bid, "label": label})
-    $|            placed = True
-    $|            break
-    $|    if not placed:
-    $|        print(f"Error: block {anchor} not_found", file=sys.stderr)
-    $|        sys.exit(1)
-    $|    save()
-    $|    print(json.dumps({"block_id": bid}))
-    $|elif cmd == "block rename":
-    $|    sid = args[args.index("-s") + 1]
-    $|    sep = args.index("--")
-    $|    bid, label = args[sep + 1], args[sep + 2]
-    $|    s = find_session(sid)
-    $|    for w in s["windows"]:
-    $|        for b in w["layers"][0]["blocks"]:
-    $|            if b["block_id"] == bid:
-    $|                b["label"] = label
-    $|    save()
-    $|elif cmd == "block close":
-    $|    bid = args[4]
-    $|    st["closed"].append(bid)
-    $|    for s in st["sessions"]:
-    $|        kept = []
+    $|def handle(args, out_f, err_f):
+    $|    with open(STATE) as f:
+    $|        st = json.load(f)
+    $|    if len(args) >= 2 and args[0] == "-S":
+    $|        args = args[2:]
+    $|    cmd = " ".join(args[:2])
+    $|    if cmd == "ls --json":
+    $|        out = {"sessions": [{"session_id": s["session_id"], "label": s["label"]} for s in st["sessions"]]}
+    $|        print(json.dumps(out), file=out_f)
+    $|        return 0
+    $|    elif cmd == "api call" and len(args) >= 4 and args[2] == "session.create":
+    $|        payload = json.loads(args[3])
+    $|        sid = f"session:{st['next_sid']}"
+    $|        st["next_sid"] += 1
+    $|        st["sessions"].append({"session_id": sid, "label": payload["label"], "windows": []})
+    $|        save(st)
+    $|        print(json.dumps({"session_id": sid}), file=out_f)
+    $|        return 0
+    $|    elif cmd == "session inspect":
+    $|        s = find_session(st, args[2])
+    $|        if not s:
+    $|            print("Error: session not_found", file=err_f)
+    $|            return 1
+    $|        print(json.dumps(s), file=out_f)
+    $|        return 0
+    $|    elif cmd == "window new":
+    $|        if "--focus=false" not in args:
+    $|            print("missing --focus=false", file=err_f)
+    $|            return 1
+    $|        sid = args[args.index("-s") + 1]
+    $|        wlabel = args[args.index("-s") + 2]
+    $|        cwd = args[args.index("-c") + 1]
+    $|        s = find_session(st, sid)
+    $|        wid = f"window:{st['next_wid']}"
+    $|        st["next_wid"] += 1
+    $|        bid = f"block:{st['next_bid']}"
+    $|        st["next_bid"] += 1
+    $|        s["windows"].append({
+    $|            "window_id": wid,
+    $|            "label": wlabel,
+    $|            "focused_block_id": bid,
+    $|            "layers": [{
+    $|                "kind": "tiled",
+    $|                "layout": {"rect": [0.0, 0.0, 1.0, 1.0], "block_id": bid},
+    $|                "blocks": [{"block_id": bid, "label": "shell", "cwd": cwd}],
+    $|            }],
+    $|        })
+    $|        save(st)
+    $|        print(json.dumps({"window_id": wid, "block_id": bid}), file=out_f)
+    $|        return 0
+    $|    elif args and args[0] == "split":
+    $|        if "--focus=false" not in args:
+    $|            print("missing --focus=false", file=err_f)
+    $|            return 1
+    $|        sid = args[args.index("-s") + 1]
+    $|        anchor = args[args.index("-b") + 1]
+    $|        cwd = args[args.index("-c") + 1]
+    $|        direction = [a.split("=", 1)[1] for a in args if a.startswith("--split=")][0]
+    $|        label = [a.split("=", 1)[1] for a in args if a.startswith("--label=")][0]
+    $|        s = find_session(st, sid)
+    $|        bid = f"block:{st['next_bid']}"
+    $|        st["next_bid"] += 1
+    $|        placed = False
     $|        for w in s["windows"]:
     $|            layer = w["layers"][0]
-    $|            layer["blocks"] = [b for b in layer["blocks"] if b["block_id"] != bid]
-    $|            layer["layout"] = remove_node(layer["layout"], bid)
-    $|            if layer["blocks"]:
-    $|                if w["focused_block_id"] == bid:
-    $|                    w["focused_block_id"] = layer["blocks"][0]["block_id"]
-    $|                kept.append(w)
-    $|        s["windows"] = kept
-    $|    save()
-    $|elif cmd == "block call":
-    $|    bid, method = args[3], args[6]
-    $|    found = None
-    $|    for s in st["sessions"]:
+    $|            ok, layout = split_node(layer["layout"], anchor, direction, bid)
+    $|            if ok:
+    $|                layer["layout"] = layout
+    $|                layer["blocks"].append({"block_id": bid, "label": label, "cwd": cwd})
+    $|                st["splits"].append({"window": w["label"], "anchor": anchor, "direction": direction, "block": bid, "label": label})
+    $|                placed = True
+    $|                break
+    $|        if not placed:
+    $|            print(f"Error: block {anchor} not_found", file=err_f)
+    $|            return 1
+    $|        save(st)
+    $|        print(json.dumps({"block_id": bid}), file=out_f)
+    $|        return 0
+    $|    elif cmd == "block rename":
+    $|        sid = args[args.index("-s") + 1]
+    $|        sep = args.index("--")
+    $|        bid, label = args[sep + 1], args[sep + 2]
+    $|        s = find_session(st, sid)
     $|        for w in s["windows"]:
     $|            for b in w["layers"][0]["blocks"]:
     $|                if b["block_id"] == bid:
-    $|                    found = b
-    $|    if not found:
-    $|        print("Error: block not_found", file=sys.stderr)
-    $|        sys.exit(1)
-    $|    if method == "process":
-    $|        print(json.dumps({"last_exit": None, "child": {"cwd": found["cwd"]}}))
+    $|                    b["label"] = label
+    $|        save(st)
+    $|        return 0
+    $|    elif cmd == "block close":
+    $|        bid = args[4]
+    $|        st["closed"].append(bid)
+    $|        for s in st["sessions"]:
+    $|            kept = []
+    $|            for w in s["windows"]:
+    $|                layer = w["layers"][0]
+    $|                layer["blocks"] = [b for b in layer["blocks"] if b["block_id"] != bid]
+    $|                layer["layout"] = remove_node(layer["layout"], bid)
+    $|                if layer["blocks"]:
+    $|                    if w["focused_block_id"] == bid:
+    $|                        w["focused_block_id"] = layer["blocks"][0]["block_id"]
+    $|                    kept.append(w)
+    $|            s["windows"] = kept
+    $|        save(st)
+    $|        return 0
+    $|    elif cmd == "block call":
+    $|        bid, method = args[3], args[6]
+    $|        found = None
+    $|        for s in st["sessions"]:
+    $|            for w in s["windows"]:
+    $|                for b in w["layers"][0]["blocks"]:
+    $|                    if b["block_id"] == bid:
+    $|                        found = b
+    $|        if not found:
+    $|            print("Error: block not_found", file=err_f)
+    $|            return 1
+    $|        if method == "process":
+    $|            print(json.dumps({"last_exit": None, "child": {"cwd": found["cwd"]}}), file=out_f)
+    $|        else:
+    $|            print(json.dumps({"content": ""}), file=out_f)
+    $|        return 0
     $|    else:
-    $|        print(json.dumps({"content": ""}))
-    $|else:
-    $|    print(f"unexpected: {args}", file=sys.stderr)
-    $|    sys.exit(1)
+    $|        print(f"unexpected: {args}", file=err_f)
+    $|        return 1
     $|
-  @fs.write_text(script, py, create_mode=CreateOrTruncate, permission=0o755)
-  (script, wt_root, state_path)
+    $|while True:
+    $|    with open(REQ, "rb") as f:
+    $|        raw = f.read()
+    $|    args = [a.decode("utf-8") for a in raw.split(bytes([0]))[:-1]] if raw else []
+    $|    out_buf = io.StringIO()
+    $|    err_buf = io.StringIO()
+    $|    rc = handle(args, out_buf, err_buf)
+    $|    with open(OUT, "w") as f:
+    $|        f.write(out_buf.getvalue())
+    $|    with open(ERR, "w") as f:
+    $|        f.write(err_buf.getvalue())
+    $|    with open(RESP, "w") as f:
+    $|        print(rc, file=f)
+    $|
+  @fs.write_text(server_py, py, create_mode=CreateOrTruncate)
+  let sh =
+    $|#!/bin/sh
+    $|if [ "$#" -gt 0 ]; then
+    $|  printf '%s\{"\\0"}' "$@" > "\{req_fifo}"
+    $|else
+    $|  : > "\{req_fifo}"
+    $|fi
+    $|read -r rc < "\{resp_fifo}"
+    $|[ -s "\{out_file}" ] && cat "\{out_file}"
+    $|[ -s "\{err_file}" ] && cat "\{err_file}" >&2
+    $|exit "$rc"
+    $|
+  @fs.write_text(script, sh, create_mode=CreateOrTruncate, permission=0o755)
+  @async.with_task_group(group => {
+    group.spawn_bg(no_wait=true, async fn() {
+      let _ = @process.run(
+        "python3",
+        [server_py],
+        stdin=Empty,
+        stdout=Collect,
+        stderr=Collect,
+        accepted_exit_code=_ => true,
+      )
+    })
+    f(script, wt_root, state_path)
+  })
 }
 
 ///|
@@ -1074,119 +1137,123 @@ async test "one factorium session, window per group, watch window, and alternati
   let exe = binary()
   let dir = @scratch.dir("layout")
   defer @async.protect_from_cancel(() => @scratch.remove(dir))
-  let (script, wt_root, state_path) = stateful_rex_env(dir)
-  let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
-  async fn open_term(title : String, group : String?) -> String {
-    let args : Array[String] = [
-      "terminal", "open", "--dir", dir, "--title", title, "--command", "sh",
-    ]
-    if group is Some(g) {
-      args.push("--group")
-      args.push(g)
+  with_stateful_rex(dir, async fn(script, wt_root, state_path) {
+    let env = {
+      "FACTORIUM_REX_BIN": script,
+      "FACTORIUM_REX_WORKTREES": wt_root,
     }
-    let (code, out, err) = run(args, exe~, extra_env=env)
-    assert_eq((code, err), (0, ""))
-    let ans : @core.Answer = @json.from_json(@json.parse(out))
-    guard ans is TerminalOpened(handle~) else {
-      fail("expected TerminalOpened, got \{out}")
+    async fn open_term(title : String, group : String?) -> String {
+      let args : Array[String] = [
+        "terminal", "open", "--dir", dir, "--title", title, "--command", "sh",
+      ]
+      if group is Some(g) {
+        args.push("--group")
+        args.push(g)
+      }
+      let (code, out, err) = run(args, exe~, extra_env=env)
+      assert_eq((code, err), (0, ""))
+      let ans : @core.Answer = @json.from_json(@json.parse(out))
+      guard ans is TerminalOpened(handle~) else {
+        fail("expected TerminalOpened, got \{out}")
+      }
+      handle
     }
-    handle
-  }
 
-  // 1. Two terminals in factorium:a and one in factorium:b -> single session `factorium`,
-  // window `a` with 2 blocks (second split from first), window `b` with 1 block.
-  let a1 = open_term("a#1", Some("factorium:a"))
-  let a2 = open_term("a#2", Some("factorium:a"))
-  let b1 = open_term("b#1", Some("factorium:b"))
-  assert_eq((a1, a2, b1), ("block:1", "block:2", "block:3"))
+    // 1. Two terminals in factorium:a and one in factorium:b -> single session `factorium`,
+    // window `a` with 2 blocks (second split from first), window `b` with 1 block.
+    let a1 = open_term("a#1", Some("factorium:a"))
+    let a2 = open_term("a#2", Some("factorium:a"))
+    let b1 = open_term("b#1", Some("factorium:b"))
+    assert_eq((a1, a2, b1), ("block:1", "block:2", "block:3"))
 
-  // 2. `--group factorium` and no group both go to window `watch`.
-  let w1 = open_term("watch", Some("factorium"))
-  let w2 = open_term("owner", None)
-  assert_eq((w1, w2), ("block:4", "block:5"))
+    // 2. `--group factorium` and no group both go to window `watch`.
+    let w1 = open_term("watch", Some("factorium"))
+    let w2 = open_term("owner", None)
+    assert_eq((w1, w2), ("block:4", "block:5"))
 
-  // 3. Five terminals in one group -> each split anchored on the largest block,
-  // alternating right and below.
-  let g1 = open_term("g#1", Some("factorium:grid"))
-  let g2 = open_term("g#2", Some("factorium:grid"))
-  let g3 = open_term("g#3", Some("factorium:grid"))
-  let g4 = open_term("g#4", Some("factorium:grid"))
-  let g5 = open_term("g#5", Some("factorium:grid"))
-  assert_eq([g1, g2, g3, g4, g5], [
-    "block:6", "block:7", "block:8", "block:9", "block:10",
-  ])
+    // 3. Five terminals in one group -> each split anchored on the largest block,
+    // alternating right and below.
+    let g1 = open_term("g#1", Some("factorium:grid"))
+    let g2 = open_term("g#2", Some("factorium:grid"))
+    let g3 = open_term("g#3", Some("factorium:grid"))
+    let g4 = open_term("g#4", Some("factorium:grid"))
+    let g5 = open_term("g#5", Some("factorium:grid"))
+    assert_eq([g1, g2, g3, g4, g5], [
+      "block:6", "block:7", "block:8", "block:9", "block:10",
+    ])
 
-  let state = @json.parse(@fs.read_text(state_path))
-  guard state is Object(sm) &&
-    sm.get("sessions") is Some(Array(sessions)) &&
-    sm.get("splits") is Some(Array(splits)) else {
-    fail("bad state: \{state.stringify()}")
-  }
-  // Only one session, labelled `factorium`.
-  assert_eq(sessions.length(), 1)
-  guard sessions[0] is Object(s0) &&
-    s0.get("label") is Some(String("factorium")) &&
-    s0.get("windows") is Some(Array(windows)) else {
-    fail("expected single factorium session")
-  }
-  assert_eq(windows.length(), 4)
-  fn win_summary(w : Json) -> (String, Array[(String, String)]) {
-    guard w is Object(wm) &&
-      wm.get("label") is Some(String(lbl)) &&
-      wm.get("layers") is Some(Array([Object(layer), ..])) &&
-      layer.get("blocks") is Some(Array(blocks)) else {
-      return ("", [])
+    let state = @json.parse(@fs.read_text(state_path))
+    guard state is Object(sm) &&
+      sm.get("sessions") is Some(Array(sessions)) &&
+      sm.get("splits") is Some(Array(splits)) else {
+      fail("bad state: \{state.stringify()}")
     }
-    let out : Array[(String, String)] = []
-    for b in blocks {
-      if b is Object(bm) &&
-        bm.get("block_id") is Some(String(id)) &&
-        bm.get("label") is Some(String(bl)) {
-        out.push((id, bl))
+    // Only one session, labelled `factorium`.
+    assert_eq(sessions.length(), 1)
+    guard sessions[0] is Object(s0) &&
+      s0.get("label") is Some(String("factorium")) &&
+      s0.get("windows") is Some(Array(windows)) else {
+      fail("expected single factorium session")
+    }
+    assert_eq(windows.length(), 4)
+    fn win_summary(w : Json) -> (String, Array[(String, String)]) {
+      guard w is Object(wm) &&
+        wm.get("label") is Some(String(lbl)) &&
+        wm.get("layers") is Some(Array([Object(layer), ..])) &&
+        layer.get("blocks") is Some(Array(blocks)) else {
+        return ("", [])
+      }
+      let out : Array[(String, String)] = []
+      for b in blocks {
+        if b is Object(bm) &&
+          bm.get("block_id") is Some(String(id)) &&
+          bm.get("label") is Some(String(bl)) {
+          out.push((id, bl))
+        }
+      }
+      (lbl, out)
+    }
+
+    assert_eq(
+      win_summary(windows[0]),
+      ("a", [("block:1", "a#1"), ("block:2", "a#2")]),
+    )
+    assert_eq(win_summary(windows[1]), ("b", [("block:3", "b#1")]))
+    assert_eq(
+      win_summary(windows[2]),
+      ("watch", [("block:4", "watch"), ("block:5", "owner")]),
+    )
+    assert_eq(
+      win_summary(windows[3]),
+      (
+        "grid",
+        [
+          ("block:6", "g#1"),
+          ("block:7", "g#2"),
+          ("block:8", "g#3"),
+          ("block:9", "g#4"),
+          ("block:10", "g#5"),
+        ],
+      ),
+    )
+
+    // Verify the four splits in `grid`: largest block each time, alternating right/below.
+    let grid_splits : Array[(String, String)] = []
+    for sp in splits {
+      if sp is Object(spm) &&
+        spm.get("window") is Some(String("grid")) &&
+        spm.get("anchor") is Some(String(anchor)) &&
+        spm.get("direction") is Some(String(direction)) {
+        grid_splits.push((anchor, direction))
       }
     }
-    (lbl, out)
-  }
-
-  assert_eq(
-    win_summary(windows[0]),
-    ("a", [("block:1", "a#1"), ("block:2", "a#2")]),
-  )
-  assert_eq(win_summary(windows[1]), ("b", [("block:3", "b#1")]))
-  assert_eq(
-    win_summary(windows[2]),
-    ("watch", [("block:4", "watch"), ("block:5", "owner")]),
-  )
-  assert_eq(
-    win_summary(windows[3]),
-    (
-      "grid",
-      [
-        ("block:6", "g#1"),
-        ("block:7", "g#2"),
-        ("block:8", "g#3"),
-        ("block:9", "g#4"),
-        ("block:10", "g#5"),
-      ],
-    ),
-  )
-
-  // Verify the four splits in `grid`: largest block each time, alternating right/below.
-  let grid_splits : Array[(String, String)] = []
-  for sp in splits {
-    if sp is Object(spm) &&
-      spm.get("window") is Some(String("grid")) &&
-      spm.get("anchor") is Some(String(anchor)) &&
-      spm.get("direction") is Some(String(direction)) {
-      grid_splits.push((anchor, direction))
-    }
-  }
-  assert_eq(grid_splits, [
-    ("block:6", "right"),
-    ("block:6", "below"),
-    ("block:7", "right"),
-    ("block:6", "below"),
-  ])
+    assert_eq(grid_splits, [
+      ("block:6", "right"),
+      ("block:6", "below"),
+      ("block:7", "right"),
+      ("block:6", "below"),
+    ])
+  })
 }
 
 ///|
@@ -1194,73 +1261,77 @@ async test "terminal list ignores user blocks, drops dead records, and sweeps st
   let exe = binary()
   let dir = @scratch.dir("own")
   defer @async.protect_from_cancel(() => @scratch.remove(dir))
-  let (script, wt_root, state_path) = stateful_rex_env(dir)
-  let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
-  let wt_a = "\{dir}/wt-a"
-  @fs.mkdir(wt_a, recursive=true, allow_existing=true)
+  with_stateful_rex(dir, async fn(script, wt_root, state_path) {
+    let env = {
+      "FACTORIUM_REX_BIN": script,
+      "FACTORIUM_REX_WORKTREES": wt_root,
+    }
+    let wt_a = "\{dir}/wt-a"
+    @fs.mkdir(wt_a, recursive=true, allow_existing=true)
 
-  // Open one factorium-owned terminal.
-  let (co, oo, eo) = run(
-    [
-      "terminal", "open", "--dir", wt_a, "--title", "worker#1", "--command", "sh",
-      "--group", "factorium:a",
-    ],
-    exe~,
-    extra_env=env,
-  )
-  assert_eq((co, eo), (0, ""))
-  assert_eq(@json.parse(oo), { "handle": "block:1" })
+    // Open one factorium-owned terminal.
+    let (co, oo, eo) = run(
+      [
+        "terminal", "open", "--dir", wt_a, "--title", "worker#1", "--command", "sh",
+        "--group", "factorium:a",
+      ],
+      exe~,
+      extra_env=env,
+    )
+    assert_eq((co, eo), (0, ""))
+    assert_eq(@json.parse(oo), { "handle": "block:1" })
 
-  // Inject a user-opened block directly into session `factorium` (with cwd inside wt_a),
-  // plus a stale `.terminals/` record whose block Rex does not have,
-  // plus a dead-pid `.runs/` marker.
-  let state_raw = @fs.read_text(state_path)
-  let injected = state_raw.replace(
-    old="\"blocks\": [{\"block_id\": \"block:1\", \"label\": \"worker#1\", \"cwd\": \"\{wt_a}\"}]",
-    new="\"blocks\": [{\"block_id\": \"block:1\", \"label\": \"worker#1\", \"cwd\": \"\{wt_a}\"}, {\"block_id\": \"block:user\", \"label\": \"user-shell\", \"cwd\": \"\{wt_a}\"}]",
-  )
-  assert_true(injected != state_raw)
-  @fs.write_text(state_path, injected, create_mode=CreateOrTruncate)
-  let dead_record = "\{wt_root}/.terminals/block-gone.json"
-  @fs.write_text(
-    dead_record,
-    "{\"handle\":\"block:gone\",\"title\":\"gone\"}",
-    create_mode=CreateOrTruncate,
-  )
-  @fs.mkdir("\{wt_root}/.runs", recursive=true, allow_existing=true)
-  let stale_run = "\{wt_root}/.runs/block-stale-run"
-  @fs.write_text(stale_run, "block:stale-run", create_mode=CreateOrTruncate)
+    // Inject a user-opened block directly into session `factorium` (with cwd inside wt_a),
+    // plus a stale `.terminals/` record whose block Rex does not have,
+    // plus a dead-pid `.runs/` marker.
+    let state_raw = @fs.read_text(state_path)
+    let injected = state_raw.replace(
+      old="\"blocks\": [{\"block_id\": \"block:1\", \"label\": \"worker#1\", \"cwd\": \"\{wt_a}\"}]",
+      new="\"blocks\": [{\"block_id\": \"block:1\", \"label\": \"worker#1\", \"cwd\": \"\{wt_a}\"}, {\"block_id\": \"block:user\", \"label\": \"user-shell\", \"cwd\": \"\{wt_a}\"}]",
+    )
+    assert_true(injected != state_raw)
+    @fs.write_text(state_path, injected, create_mode=CreateOrTruncate)
+    let dead_record = "\{wt_root}/.terminals/block-gone.json"
+    @fs.write_text(
+      dead_record,
+      "{\"handle\":\"block:gone\",\"title\":\"gone\"}",
+      create_mode=CreateOrTruncate,
+    )
+    @fs.mkdir("\{wt_root}/.runs", recursive=true, allow_existing=true)
+    let stale_run = "\{wt_root}/.runs/block-stale-run"
+    @fs.write_text(stale_run, "block:stale-run", create_mode=CreateOrTruncate)
 
-  // `terminal list` returns only block:1, drops dead_record, sweeps stale_run,
-  // and ignores block:user.
-  let (cl, ol, el) = run(["terminal", "list"], exe~, extra_env=env)
-  assert_eq((cl, el), (0, ""))
-  assert_eq(@json.parse(ol), {
-    "terminals": [{ "handle": "block:1", "title": "worker#1" }],
+    // `terminal list` returns only block:1, drops dead_record, sweeps stale_run,
+    // and ignores block:user.
+    let (cl, ol, el) = run(["terminal", "list"], exe~, extra_env=env)
+    assert_eq((cl, el), (0, ""))
+    assert_eq(@json.parse(ol), {
+      "terminals": [{ "handle": "block:1", "title": "worker#1" }],
+    })
+    assert_false(@fs.exists(dead_record))
+    assert_false(@fs.exists(stale_run))
+
+    // `worktree clear` closes only block:1 and never touches block:user or deletes the session.
+    let (cc, oc, ec) = run(
+      ["worktree", "clear", "--path", wt_a],
+      exe~,
+      extra_env=env,
+    )
+    assert_eq((cc, ec), (0, ""))
+    assert_eq(@json.parse(oc), { "ok": true })
+    let after = @json.parse(@fs.read_text(state_path))
+    guard after is Object(am) &&
+      am.get("closed") is Some(Array(closed)) &&
+      am.get("sessions") is Some(Array(sessions)) else {
+      fail("bad state: \{after.stringify()}")
+    }
+    assert_eq(closed, [Json::string("block:stale-run"), Json::string("block:1")])
+    assert_eq(sessions.length(), 1)
+    let remaining_ids = @core.session_block_ids(sessions[0])
+    assert_eq(remaining_ids.length(), 1)
+    assert_true(remaining_ids.contains("block:user"))
+    assert_false(@fs.exists("\{wt_root}/.terminals/block-1.json"))
   })
-  assert_false(@fs.exists(dead_record))
-  assert_false(@fs.exists(stale_run))
-
-  // `worktree clear` closes only block:1 and never touches block:user or deletes the session.
-  let (cc, oc, ec) = run(
-    ["worktree", "clear", "--path", wt_a],
-    exe~,
-    extra_env=env,
-  )
-  assert_eq((cc, ec), (0, ""))
-  assert_eq(@json.parse(oc), { "ok": true })
-  let after = @json.parse(@fs.read_text(state_path))
-  guard after is Object(am) &&
-    am.get("closed") is Some(Array(closed)) &&
-    am.get("sessions") is Some(Array(sessions)) else {
-    fail("bad state: \{after.stringify()}")
-  }
-  assert_eq(closed, [Json::string("block:stale-run"), Json::string("block:1")])
-  assert_eq(sessions.length(), 1)
-  let remaining_ids = @core.session_block_ids(sessions[0])
-  assert_eq(remaining_ids.length(), 1)
-  assert_true(remaining_ids.contains("block:user"))
-  assert_false(@fs.exists("\{wt_root}/.terminals/block-1.json"))
 }
 
 ///|
@@ -2185,23 +2256,25 @@ async test "worktree remove of a path whose existence cannot be read is not refu
   let exe = binary()
   let dir = @scratch.dir("wt-notdir")
   defer @async.protect_from_cancel(() => @scratch.remove(dir))
-  let (script, repo, wt_root) = fake_env(dir)
+  let (script, _, wt_root) = fake_env(dir, with_git=false)
+  let file = "\{dir}/README.md"
+  @fs.write_text(file, "hello\n", create_mode=CreateOrTruncate)
   let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
   // Under a regular file, so reading whether it exists fails (ENOTDIR).
   let (c, o, e) = run(
-    ["worktree", "remove", "--path", "\{repo}/README.md/wt"],
+    ["worktree", "remove", "--path", "\{file}/wt"],
     exe~,
     extra_env=env,
   )
   assert_eq((c, e), (0, ""), msg=o)
   assert_eq(@json.parse(o), { "ok": true })
-  assert_true(@fs.exists("\{repo}/README.md"))
+  assert_true(@fs.exists(file))
 }
 
 ///|
-/// What git still records of `path` in `repo`, line by line of its porcelain list.
-async fn git_records(repo : String, path : String) -> Bool {
-  git_worktrees(repo).contains("worktree \{path}\n")
+/// Whether `listed` (from `git worktree list --porcelain`) holds `path`.
+fn lists_worktree(listed : String, path : String) -> Bool {
+  listed.contains("worktree \{path}\n")
 }
 
 ///|
@@ -2260,7 +2333,8 @@ async test "worktree remove leaves git no record, the repo given relative or the
     )
     assert_eq((c, e), (0, ""), msg="\{name}: \{o}")
     assert_false(@fs.exists(path), msg=name)
-    assert_false(git_records(repo, path), msg="\{name}: \{git_worktrees(repo)}")
+    let listed = git_worktrees(repo)
+    assert_false(lists_worktree(listed, path), msg="\{name}: \{listed}")
     let deleted = @process.run(
       "git",
       ["-C", repo, "branch", "-D", "wt-\{name}"],
@@ -2302,5 +2376,6 @@ async test "worktree remove leaves git no record when an older meta record names
   )
   assert_eq((c, e), (0, ""), msg=o)
   assert_false(@fs.exists(path))
-  assert_false(git_records(repo, path), msg=git_worktrees(repo))
+  let listed = git_worktrees(repo)
+  assert_false(lists_worktree(listed, path), msg=listed)
 }
