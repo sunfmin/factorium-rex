@@ -98,6 +98,14 @@
       "end": 474,
       "hash": "9451553bed5f42be",
       "reason": "run through the built program by cmd/main/main_wbtest.mbt's async tests (worktree and terminal round-trip, doctor, --help, --version, the refused command): main's argument parsing and exit, which only the spawned binary runs"
+    },
+    {
+      "suite": "moonbit",
+      "file": "service/service.mbt",
+      "start": 18,
+      "end": 1169,
+      "hash": "c1f76a89c041665d",
+      "reason": "run through the built program by cmd/main/main_wbtest.mbt async tests (doctor, worktree create/list/set/remove/clear, terminal open/run/ready/send/press/deliver/screen/list/close, signal and stale-run cleanup, retry and error handling)"
     }
   ],
   "kept_mutants": [
