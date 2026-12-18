@@ -52,14 +52,16 @@ test "an argument without help is a fault, the tool's or its command's" {
   let help = tool(args=[@help.Arg::flag("loud", help=" ")], cmd_args=[
     @help.Arg::flag("fast", help=""),
   ])
-  let faults = try {
+  let (faults, shown) = try {
     @help.check(help)
-    []
+    ([], "")
   } catch {
-    @help.Faults(faults) => faults
+    @help.Faults(faults) as err => (faults, Show::to_string(err))
   }
   assert_true(faults.contains("`--fast` of `tool go` has no help"))
   assert_true(faults.contains("`--loud` of `tool` has no help"))
+  assert_eq(faults.length(), 2)
+  assert_eq(shown, faults.join("\n"))
 }
 
 ///|
