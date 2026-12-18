@@ -720,3 +720,17 @@ test "nullable writes an option's value, or null, never MoonBit's array form" {
   assert_eq(@help.nullable((None : Int32?)), Json::null())
   assert_eq(@help.nullable(Some("a")), Json::string("a"))
 }
+
+///|
+test "multiline value help indents continuation lines under the item and keeps blank lines bare" {
+  let help = tool(cmd_args=[
+    @help.Arg::option("mode", help="Mode.", values=[
+      ("fast", "Runs fast.\n\nSkips extras."),
+    ]),
+  ])
+  let text = help.command_help("go")
+  assert_true(
+    text.contains("    - `fast`: Runs fast.\n\n      Skips extras.\n"),
+    msg=text,
+  )
+}
