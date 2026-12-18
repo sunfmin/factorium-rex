@@ -1,0 +1,7 @@
+{
+  "tree": "44c249bce1c4ccc8dd61e499f7a6863f9c1960b2+d1fba762150c532c",
+  "picker": "grok:01a28acb-54d9-7b12-8c2d-530ca7198c1b:grok-4.7-build",
+  "author": "codex:4fcf6ea5-1c76-5562-afef-0da8427ebf4a:default",
+  "none": "The new command_named test requires a non-command word before -- to be None, so flipping == to != returns that word and fails.",
+  "added_lines": 19
+}
