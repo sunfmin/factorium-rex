@@ -2197,3 +2197,78 @@ async test "worktree remove of a path whose existence cannot be read is not refu
   assert_eq(@json.parse(o), { "ok": true })
   assert_true(@fs.exists("\{repo}/README.md"))
 }
+
+///|
+/// What git still records of `path` in `repo`, line by line of its porcelain list.
+async fn git_records(repo : String, path : String) -> Bool {
+  git_worktrees(repo).contains("worktree \{path}\n")
+}
+
+///|
+async test "worktree remove leaves git no record, the repo given relative or the path with a trailing slash, the directory there or gone" {
+  let exe = binary()
+  let dir = @fs.realpath(@scratch.dir("wt-record"))
+  defer @async.protect_from_cancel(() => @scratch.remove(dir))
+  let (script, repo, wt_root) = fake_env(dir)
+  let env = { "FACTORIUM_REX_BIN": script, "FACTORIUM_REX_WORKTREES": wt_root }
+  // `--repo web`, read from `dir`: the record must not depend on where
+  // `remove` later runs.
+  let created : Array[String] = []
+  for name in ["rel-there", "rel-gone", "slash-there", "slash-gone"] {
+    let relative = name.has_prefix("rel")
+    let r = @process.run(
+      exe,
+      [
+        "worktree",
+        "create",
+        "--repo",
+        if relative {
+          "web"
+        } else {
+          repo
+        },
+        "--name",
+        name,
+        "--branch",
+        "wt-\{name}",
+        "--rev",
+        "HEAD",
+      ],
+      extra_env=env,
+      cwd=dir,
+      stdin=Empty,
+      stdout=Collect,
+      stderr=Collect,
+      accepted_exit_code=_ => true,
+    )
+    let (c, o, e) = (r.exit_code, r.stdout_text(), r.stderr_text())
+    assert_eq((c, e), (0, ""), msg=o)
+    let a : @core.Answer = @json.from_json(@json.parse(o))
+    guard a is WorktreeCreated(path~) else { fail("expected a path, got \{o}") }
+    created.push(path)
+  }
+  for i, name in ["rel-there", "rel-gone", "slash-there", "slash-gone"] {
+    let path = created[i]
+    if name.has_suffix("gone") {
+      @fs.remove(path, recursive=true)
+    }
+    let given = if name.has_prefix("slash") { "\{path}/" } else { path }
+    let (c, o, e) = run(
+      ["worktree", "remove", "--path", given],
+      exe~,
+      extra_env=env,
+    )
+    assert_eq((c, e), (0, ""), msg="\{name}: \{o}")
+    assert_false(@fs.exists(path), msg=name)
+    assert_false(git_records(repo, path), msg="\{name}: \{git_worktrees(repo)}")
+    let deleted = @process.run(
+      "git",
+      ["-C", repo, "branch", "-D", "wt-\{name}"],
+      stdout=Collect,
+      stderr=Collect,
+      accepted_exit_code=_ => true,
+    )
+    assert_eq(deleted.exit_code, 0, msg="\{name}: \{deleted.stderr_text()}")
+  }
+  assert_eq(@fs.readdir("\{wt_root}/.meta").length(), 0)
+}

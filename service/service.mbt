@@ -412,6 +412,8 @@ async fn handle_worktree_create(
       "git worktree add failed: \{ran.stderr.trim().to_owned()}",
     )
   }
+  // Kept absolute: `remove` may run from another directory.
+  let repo = git_common_dir(repo).unwrap_or(repo)
   match write_meta({ path: wt_path, repo, name, comment, }) {
     Ok(_) => ()
     Err(e) => return @core.Answer::backend(e)
@@ -610,7 +612,26 @@ async fn git_worktree_remove(repo : String, path : String) -> Bool {
 }
 
 ///|
+/// The absolute git directory of the repo `dir` belongs to, shared by all
+/// its worktrees: from it git can drop the record of any of them.
+async fn git_common_dir(dir : String) -> String? {
+  match
+    run_cmd(git_bin(), [
+      "-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir",
+    ]) {
+    Ok(o) if o.exit_code == 0 && o.stdout.trim() != "" =>
+      Some(o.stdout.trim().to_owned())
+    _ => None
+  }
+}
+
+///|
 async fn handle_worktree_remove(path : String, force~ : Bool) -> @core.Answer {
+  // git and the meta record name it with no trailing slash.
+  let path = match path.trim_end(chars="/") {
+    "" => path
+    trimmed => trimmed.to_owned()
+  }
   if !force {
     match uncommitted(path) {
       Ok([]) => ()
@@ -629,13 +650,26 @@ async fn handle_worktree_remove(path : String, force~ : Bool) -> @core.Answer {
       break
     }
   }
-  let removed = git_worktree_remove(repo, path)
+  // The record's repo may be relative to where `create` ran; while the
+  // worktree is on disk, git itself names its repo too.
+  let repos = [repo]
+  if git_common_dir(path) is Some(common) && common != repo {
+    repos.push(common)
+  }
+  let mut removed = false
+  for r in repos {
+    if !removed {
+      removed = git_worktree_remove(r, path)
+    }
+  }
   let exists = @fs.exists(path) catch { _ => false }
   if !removed && exists {
     @fs.remove(path, recursive=true, allow_missing=true) catch {
       err => return @core.Answer::backend("remove \{path}: \{err}")
     }
-    let _ = git_worktree_remove(repo, path)
+    for r in repos {
+      let _ = git_worktree_remove(r, path)
+    }
   }
   if meta_file != "" {
     @fs.remove(meta_file, allow_missing=true) catch {
