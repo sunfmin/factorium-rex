@@ -1,0 +1,22 @@
+{
+  "tree": "6de2024213414bc7735f9ad31023cd26c3e34ea3+815941491ad8323e",
+  "picker": "agy:f7eef2f3-9c33-4ffe-a8b8-45a940fa3cfd:default",
+  "author": "agy:369d5f19-8c3d-5330-834d-cdcd4483452c:default",
+  "picks": {
+    "moonbit": [
+      {
+        "name": "scratch/scratch.mbt:66:6: replace @env.get_env_var(\"OS\") is Some(\"Windows_NT\") with false in rm_command [m-a457e86ba65e14f7]",
+        "why": "On non-Windows hosts OS is never Windows_NT and no test sets it, so forcing the branch to false skips the Windows lookup undetected.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "scratch/scratch.mbt:69:10: replace entry != \"\" && @fs.exists(exe) with false in rm_command [m-fff6c074fa973318]",
+        "why": "Unreached on non-Windows hosts, and on Windows skipping the initial_path scan still falls back to \"rm\" unless a test clears PATH before cleanup.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      }
+    ]
+  },
+  "added_lines": 14
+}
