@@ -1,0 +1,7 @@
+{
+  "tree": "9fbb2e02310db41c83c41c1010e2dd220f10df70+d1fba762150c532c",
+  "picker": "agy:adac9306-e745-4dbe-8e22-c07ffa8a1ace:default",
+  "author": "agy:6a2b574c-165b-5882-b3a8-542e0f3cf3f4:default",
+  "none": "Both candidates replace the single `os is Some(\"Windows_NT\")` condition in `rm_command` with a constant, and `scratch/scratch_wbtest.mbt` directly asserts both non-Windows (`None`, `Some(\"Linux\")` -> `/bin/rm`) and Windows (`Some(\"Windows_NT\")` -> `rm.exe` / `rm`) outcomes.",
+  "added_lines": 4
+}
