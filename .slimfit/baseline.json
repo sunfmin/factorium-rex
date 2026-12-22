@@ -75,14 +75,6 @@
     },
     {
       "suite": "moonbit",
-      "file": "help/parse.mbt",
-      "prod_lines": 140,
-      "commits_90d": 5,
-      "commits_total": 5,
-      "reason": "Owned and hash-verified by tide-cli's skeleton (all 5 commits in 90d are initial generation plus tide-cli upgrade 19->20->22->25->32, not local churn; editing locally fails tide-cli doctor), and already deep: exports only Help::parse, hiding @argparse command construction, option/positional mapping, allowed-value validation, and error normalization behind one method"
-    },
-    {
-      "suite": "moonbit",
       "file": "help/markdown.mbt",
       "prod_lines": 128,
       "commits_90d": 5,
@@ -104,6 +96,14 @@
       "commits_90d": 10,
       "commits_total": 10,
       "reason": "Owned and hash-verified by tide-cli's skeleton (all 10 commits in 90d are initial generation plus tide-cli upgrade 19->20->22->25->32->36->37->38->39->40, with zero local churn; editing locally forks off skeleton upgrades or fails tide-cli doctor), and the help package is already deep: opaque structs (Arg, CommandHelp, Topic, Help[C]) hide manual assembly, template expansion, and link/table validation behind a declarative public seam tested strictly black-box"
+    },
+    {
+      "suite": "moonbit",
+      "file": "help/parse.mbt",
+      "prod_lines": 151,
+      "commits_90d": 10,
+      "commits_total": 10,
+      "reason": "Owned and hash-verified by tide-cli's skeleton (all 10 commits in 90d are initial generation plus tide-cli upgrade 19->20->22->25->32->36->37->38->39->40, with zero local churn; editing locally forks off skeleton upgrades or fails tide-cli doctor), and already deep: exports only Help::parse and Help::command_named, hiding @argparse command construction, option/positional mapping, allowed-value validation, and error normalization behind one cohesive interface"
     }
   ],
   "kept_spans": [
