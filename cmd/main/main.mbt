@@ -242,191 +242,106 @@ fn help(manual : @help.Help[Command], args : @argparse.Matches) -> Unit {
 }
 
 ///|
-fn required(
+/// Why a command's arguments are no `Request`.
+suberror Usage {
+  Usage(String)
+}
+
+///|
+/// `command`'s `Request`, read from `args`; or the first argument its verb
+/// needs and was not given, or that is not what it must be.
+fn request(
+  command : Command,
   args : @argparse.Matches,
-  name : String,
-  verb : String,
-) -> Result[String, String] {
-  let v = value(args, name)
-  if v == "" {
-    Err("`\{verb}` requires `--\{name}`")
-  } else {
-    Ok(v)
-  }
-}
-
-///|
-fn parse_worktree(args : @argparse.Matches) -> Result[@core.Request, String] {
+) -> @core.Request raise Usage {
   let verb = value(args, "verb")
-  match verb {
-    "create" => {
-      let repo = match required(args, "repo", "worktree create") {
-        Ok(v) => v
-        Err(e) => return Err(e)
-      }
-      let name = match required(args, "name", "worktree create") {
-        Ok(v) => v
-        Err(e) => return Err(e)
-      }
-      let branch = match required(args, "branch", "worktree create") {
-        Ok(v) => v
-        Err(e) => return Err(e)
-      }
-      let rev = match required(args, "rev", "worktree create") {
-        Ok(v) => v
-        Err(e) => return Err(e)
-      }
-      Ok(
-        @core.Request::WorktreeCreate(
-          repo~,
-          name~,
-          branch~,
-          rev~,
-          comment=value(args, "comment"),
-        ),
-      )
-    }
-    "list" => Ok(@core.Request::WorktreeList)
-    "set" => {
-      let path = match required(args, "path", "worktree set") {
-        Ok(v) => v
-        Err(e) => return Err(e)
-      }
-      let name = optional_value(args, "name")
-      let comment = optional_value(args, "comment")
-      Ok(@core.Request::WorktreeSet(path~, name~, comment~))
-    }
-    "remove" => {
-      let path = match required(args, "path", "worktree remove") {
-        Ok(v) => v
-        Err(e) => return Err(e)
-      }
-      Ok(
-        @core.Request::WorktreeRemove(
-          path~,
-          force=args.flags.get("force").unwrap_or(false),
-        ),
-      )
-    }
-    "clear" => {
-      let path = match required(args, "path", "worktree clear") {
-        Ok(v) => v
-        Err(e) => return Err(e)
-      }
-      Ok(@core.Request::WorktreeClear(path~))
-    }
-    _ => Err("unknown worktree verb `\{verb}`")
+  let title = match command {
+    Doctor => "doctor"
+    Worktree => "worktree \{verb}"
+    Terminal => "terminal \{verb}"
+    Help => "help"
   }
-}
-
-///|
-fn parse_terminal(args : @argparse.Matches) -> Result[@core.Request, String] {
-  let verb = value(args, "verb")
-  match verb {
-    "open" | "run" => {
-      let label = "terminal \{verb}"
-      let dir = match required(args, "dir", label) {
-        Ok(v) => v
-        Err(e) => return Err(e)
-      }
-      let title = match required(args, "title", label) {
-        Ok(v) => v
-        Err(e) => return Err(e)
-      }
-      let command = match required(args, "command", label) {
-        Ok(v) => v
-        Err(e) => return Err(e)
-      }
-      let group = optional_value(args, "group")
-      if verb == "open" {
-        Ok(@core.Request::TerminalOpen(dir~, title~, command~, group~))
-      } else {
-        let timeout : Int32? = match optional_value(args, "timeout") {
+  let need = fn(name : String) -> String raise Usage {
+    let given = value(args, name)
+    if given == "" {
+      raise Usage("`\{title}` requires `--\{name}`")
+    }
+    given
+  }
+  let positive = fn(name : String, text : String) -> Int32 raise Usage {
+    guard @core.parse_positive(text) is Some(n) else {
+      raise Usage("`--\{name}` must be a positive integer")
+    }
+    n
+  }
+  let positive_or = fn(name : String, default : Int32) -> Int32 raise Usage {
+    match value(args, name) {
+      "" => default
+      text => positive(name, text)
+    }
+  }
+  match (command, verb) {
+    (Doctor, _) => Doctor
+    (Worktree, "create") =>
+      WorktreeCreate(
+        repo=need("repo"),
+        name=need("name"),
+        branch=need("branch"),
+        rev=need("rev"),
+        comment=value(args, "comment"),
+      )
+    (Worktree, "list") => WorktreeList
+    (Worktree, "set") =>
+      WorktreeSet(
+        path=need("path"),
+        name=optional_value(args, "name"),
+        comment=optional_value(args, "comment"),
+      )
+    (Worktree, "remove") =>
+      WorktreeRemove(
+        path=need("path"),
+        force=args.flags.get("force").unwrap_or(false),
+      )
+    (Worktree, "clear") => WorktreeClear(path=need("path"))
+    (Terminal, "open") =>
+      TerminalOpen(
+        dir=need("dir"),
+        title=need("title"),
+        command=need("command"),
+        group=optional_value(args, "group"),
+      )
+    (Terminal, "run") =>
+      TerminalRun(
+        dir=need("dir"),
+        title=need("title"),
+        command=need("command"),
+        group=optional_value(args, "group"),
+        timeout=match optional_value(args, "timeout") {
+          Some(text) => Some(positive("timeout", text))
           None => None
-          Some(raw) =>
-            match @core.parse_positive(raw, 0) {
-              Some(n) if n > 0 => Some(n)
-              _ => return Err("`--timeout` must be a positive integer")
-            }
-        }
-        Ok(@core.Request::TerminalRun(dir~, title~, command~, group~, timeout~))
-      }
-    }
-    "ready" => {
-      let handle = match required(args, "handle", "terminal ready") {
-        Ok(v) => v
-        Err(e) => return Err(e)
-      }
-      let timeout = match
-        @core.parse_positive(
-          value(args, "timeout"),
-          @core.default_ready_timeout,
-        ) {
-        Some(n) => n
-        None => return Err("`--timeout` must be a positive integer")
-      }
-      Ok(@core.Request::TerminalReady(handle~, timeout~))
-    }
-    "send" => {
-      let handle = match required(args, "handle", "terminal send") {
-        Ok(v) => v
-        Err(e) => return Err(e)
-      }
-      let text = match required(args, "text", "terminal send") {
-        Ok(v) => v
-        Err(e) => return Err(e)
-      }
-      Ok(@core.Request::TerminalSend(handle~, text~))
-    }
-    "press" => {
-      let handle = match required(args, "handle", "terminal press") {
-        Ok(v) => v
-        Err(e) => return Err(e)
-      }
-      let key = match required(args, "key", "terminal press") {
-        Ok(v) => v
-        Err(e) => return Err(e)
-      }
-      Ok(@core.Request::TerminalPress(handle~, key~))
-    }
-    "deliver" => {
-      let handle = match required(args, "handle", "terminal deliver") {
-        Ok(v) => v
-        Err(e) => return Err(e)
-      }
-      let text = match required(args, "text", "terminal deliver") {
-        Ok(v) => v
-        Err(e) => return Err(e)
-      }
-      Ok(
-        @core.Request::TerminalDeliver(
-          handle~,
-          text~,
-          interrupt=optional_value(args, "interrupt"),
-        ),
+        },
       )
-    }
-    "screen" => {
-      let handle = match required(args, "handle", "terminal screen") {
-        Ok(v) => v
-        Err(e) => return Err(e)
-      }
-      let lines = match
-        @core.parse_positive(value(args, "lines"), @core.default_screen_lines) {
-        Some(n) => n
-        None => return Err("`--lines` must be a positive integer")
-      }
-      Ok(@core.Request::TerminalScreen(handle~, lines~))
-    }
-    "list" => Ok(@core.Request::TerminalList)
-    "close" => {
-      let handle = match required(args, "handle", "terminal close") {
-        Ok(v) => v
-        Err(e) => return Err(e)
-      }
-      Ok(@core.Request::TerminalClose(handle~))
-    }
-    _ => Err("unknown terminal verb `\{verb}`")
+    (Terminal, "ready") =>
+      TerminalReady(
+        handle=need("handle"),
+        timeout=positive_or("timeout", @core.default_ready_timeout),
+      )
+    (Terminal, "send") => TerminalSend(handle=need("handle"), text=need("text"))
+    (Terminal, "press") => TerminalPress(handle=need("handle"), key=need("key"))
+    (Terminal, "deliver") =>
+      TerminalDeliver(
+        handle=need("handle"),
+        text=need("text"),
+        interrupt=optional_value(args, "interrupt"),
+      )
+    (Terminal, "screen") =>
+      TerminalScreen(
+        handle=need("handle"),
+        lines=positive_or("lines", @core.default_screen_lines),
+      )
+    (Terminal, "list") => TerminalList
+    (Terminal, "close") => TerminalClose(handle=need("handle"))
+    _ => raise Usage("no request `\{title}`")
   }
 }
 
@@ -444,20 +359,12 @@ fn main {
     Answer(text) => @output.markdown(text)
     Refused(why) => finish(@core.Answer::usage(why))
     Run(Help, args) => help(manual, args)
-    Run(Doctor, _) =>
-      @async.run_async_main(async fn() { finish(@service.handle(Doctor)) })
-    Run(Worktree, args) =>
-      match parse_worktree(args) {
-        Ok(req) =>
-          @async.run_async_main(async fn() { finish(@service.handle(req)) })
-        Err(why) => finish(@core.Answer::usage(why))
+    Run(command, args) => {
+      let request = request(command, args) catch {
+        Usage(why) => return finish(@core.Answer::usage(why))
       }
-    Run(Terminal, args) =>
-      match parse_terminal(args) {
-        Ok(req) =>
-          @async.run_async_main(async fn() { finish(@service.handle(req)) })
-        Err(why) => finish(@core.Answer::usage(why))
-      }
+      @async.run_async_main(async fn() { finish(@service.handle(request)) })
+    }
   }
 }
 

@@ -1,13 +1,13 @@
 {
   "suites": {
     "moonbit": {
-      "prod_lines": 3533,
-      "test_lines": 3631,
-      "tests": 64,
+      "prod_lines": 3436,
+      "test_lines": 3672,
+      "tests": 65,
       "failures": 0,
       "test_seconds": 0.658,
-      "covered_lines": 781,
-      "uncovered_lines": 630
+      "covered_lines": 823,
+      "uncovered_lines": 573
     }
   },
   "loosened": [
@@ -138,14 +138,6 @@
       "end": 1223,
       "hash": "6a4e5615e5147e75",
       "reason": "run through the built program by cmd/main/main_wbtest.mbt async tests (doctor, worktree create/list/set/clear/remove, terminal open/run/ready/send/press/deliver/screen/list/close, layout/splits, signal cleanup, >1 MiB scrollback)"
-    },
-    {
-      "suite": "moonbit",
-      "file": "cmd/main/main.mbt",
-      "start": 214,
-      "end": 478,
-      "hash": "9451553bed5f42be",
-      "reason": "run through the built program by cmd/main/main_wbtest.mbt's async tests (worktree and terminal round-trip, doctor, --help, --version, the refused command): main's argument parsing and exit, which only the spawned binary runs"
     }
   ],
   "kept_mutants": [
@@ -178,8 +170,8 @@
   ],
   "measured": {
     "moonbit": {
-      "uncovered_lines": 658,
-      "test_seconds": 4.818
+      "uncovered_lines": 573,
+      "test_seconds": 3.499
     }
   }
 }
