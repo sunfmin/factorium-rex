@@ -1,0 +1,34 @@
+{
+  "tip": "3a513b63611920a943d2467fd54686c1fb5a9344",
+  "from": "5e3b68220702d9f508c78b3bd64961f74ad7e7d7",
+  "pool": 58,
+  "drawn": {
+    "moonbit": [
+      {
+        "name": "core/core.mbt:711:8: replace at_start && ch == '\\u{FFFD}' && lead < 3 with true in utf8_byte_len [m-c70bce703442bd6c]",
+        "outcome": "killed",
+        "at": "711:8"
+      },
+      {
+        "name": "service/service.mbt:1044:10: replace tail.find(\"\\n\") is Some(i) with false in capture_screen [m-5ad1c33650c33023]",
+        "outcome": "unviable",
+        "at": "1044:10"
+      },
+      {
+        "name": "service/service.mbt:1037:33: replace * with / in capture_screen [m-7a96a23d8615900f]",
+        "outcome": "survived",
+        "at": "1037:33"
+      },
+      {
+        "name": "core/core.mbt:715:18: replace false with true in utf8_byte_len [m-5429d3d4d61e6078]",
+        "outcome": "killed",
+        "at": "715:18"
+      },
+      {
+        "name": "core/core.mbt:706:57: replace false with true in utf8_byte_len [m-e3688d70a222d812]",
+        "outcome": "killed",
+        "at": "706:57"
+      }
+    ]
+  }
+}

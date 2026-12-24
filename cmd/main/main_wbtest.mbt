@@ -1857,6 +1857,10 @@ async fn with_big_rex(
     $|WIDE_RAW = (
     $|    NL.join(f"WIDE-{i:04d}-" + ("─" * 1490) for i in range(1, 301)) + NL
     $|).encode("utf-8")
+    $|# Its last 128 KiB start at an ASCII line; every later chunk starts at a real U+FFFD.
+    $|FFFD_RAW = (
+    $|    ("H" * 100 + NL) * 11000 + "x" * 2028 + NL + (chr(0xFFFD) * 1000 + NL) * 43
+    $|).encode("utf-8")
     $|CHANGING_HEAD = "HEAD-LINE-0001" + NL + ("H" * 100 + NL) * 11000
     $|ticks = 0
     $|
@@ -1864,6 +1868,8 @@ async fn with_big_rex(
     $|    global ticks
     $|    if handle == "block:wide-lines":
     $|        return WIDE_RAW
+    $|    if handle == "block:fffd-lines":
+    $|        return FFFD_RAW
     $|    if handle == "block:ready-changing":
     $|        if advance:
     $|            ticks += 1
@@ -1937,8 +1943,10 @@ async fn with_big_rex(
     $|                return 1, "Error: blob not_found"
     $|            raw = scrollback_for(h)
     $|            offset = payload.get("offset", 0)
+    $|            if offset < 0:
+    $|                return 1, "Error: invalid offset"
     $|            max_bytes = payload.get("max_bytes", 49152) or 49152
-    $|            cap = 100000 if h == "block:wide-lines" else max_bytes
+    $|            cap = {"block:wide-lines": 100000, "block:fffd-lines": 50000}.get(h, max_bytes)
     $|            text, eof = slice_utf8_json_bounded(raw, offset, cap)
     $|            return 0, {"id": 42, "data": text, "total": len(raw), "eof": eof}
     $|        return 1, f"unexpected method: {method}"
@@ -2039,6 +2047,38 @@ async test "terminal screen, ready, and run handle >1 MiB scrollback via format 
         assert_true(wide_lines[0].has_prefix("WIDE-0261-"), msg=wide_lines[0])
         assert_true(wide_lines[39].has_prefix("WIDE-0300-"), msg=wide_lines[39])
         assert_false(wide_lines[0].contains("\u{FFFD}"), msg=wide_lines[0])
+
+        // More lines than the scrollback holds: no tail window has them, so all of it comes back.
+        let (ca, oa, ea) = run(
+          [
+            "terminal", "screen", "--handle", "block:wide-lines", "--lines", "400",
+          ],
+          exe~,
+          extra_env=env,
+        )
+        assert_eq((ca, ea), (0, ""))
+        let aa : @core.Answer = @json.from_json(@json.parse(oa))
+        guard aa is ScreenRunning(lines=all_lines) else {
+          fail("expected ScreenRunning, got \{oa}")
+        }
+        assert_eq(all_lines.length(), 300)
+        assert_true(all_lines[0].has_prefix("WIDE-0001-"), msg=all_lines[0])
+
+        // U+FFFD the terminal itself printed, at the start of a later chunk, counts whole:
+        // no text is read twice.
+        let (cf, of_, ef) = run(
+          [
+            "terminal", "screen", "--handle", "block:fffd-lines", "--lines", "40",
+          ],
+          exe~,
+          extra_env=env,
+        )
+        assert_eq((cf, ef), (0, ""))
+        let af : @core.Answer = @json.from_json(@json.parse(of_))
+        guard af is ScreenRunning(lines=fffd_lines) else {
+          fail("expected ScreenRunning, got \{of_}")
+        }
+        assert_eq(fffd_lines.map(l => l.length()), FixedArray::make(40, 1000))
 
         // 3. `terminal run` on >1 MiB output concatenates `format` + `blob_read` through EOF,
         // returning full output including both head and tail (not only the leading 960 KiB head).

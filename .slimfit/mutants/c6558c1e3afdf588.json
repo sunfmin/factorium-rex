@@ -1,0 +1,57 @@
+{
+  "tree": "3a513b63611920a943d2467fd54686c1fb5a9344+65ec20c4870edf70",
+  "picker": "grok:01a2a7e0-165f-72d3-8d5c-1e87cf201823:grok-4.7-build",
+  "author": "claude-code:6a9b91ed-b4d3-5254-9073-3dcccbf2cf8e:opus",
+  "picks": {
+    "moonbit": [
+      {
+        "name": "service/service.mbt:1006:13: replace false with true in read_blob_from [m-a7eeaec64248a414]",
+        "why": "Later blob chunks are aligned and free of a leading U+FFFD, so byte lengths and offsets stay the ones the tests already check.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "service/service.mbt:1033:17: replace - with + in capture_screen [m-770b0f7e22793d0a]",
+        "why": "The loop returns on the first window that holds enough lines, while total is still above that window, so the guard remains true.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "service/service.mbt:1008:13: replace false with true in read_blob_from [m-c4d4e11ce757984e]",
+        "why": "Later blob chunks are aligned and free of a leading U+FFFD, so byte lengths and offsets stay the ones the tests already check.",
+        "outcome": null,
+        "first_outcome": "survived",
+        "gone": true
+      },
+      {
+        "name": "service/service.mbt:1036:21: replace min_lines <= 0 with false in capture_screen [m-ed85998fe5ca9649]",
+        "why": "Screen, ready, and the wide-line case all pass a positive line count, so needed stays that count.",
+        "outcome": null,
+        "first_outcome": "survived",
+        "gone": true
+      },
+      {
+        "name": "service/service.mbt:1038:25: replace est > 131072L with false in capture_screen [m-c441cef1575139f1]",
+        "why": "The largest tested line count estimates far under 128 KiB, so the window stays on the 128 KiB floor.",
+        "outcome": null,
+        "first_outcome": "survived",
+        "gone": true
+      },
+      {
+        "name": "service/service.mbt:1039:35: replace - with + in capture_screen [m-71d96d8784fd2ea8]",
+        "why": "The loop returns on the first window that holds enough lines, while total is still above that window, so the guard remains true.",
+        "outcome": null,
+        "first_outcome": "survived",
+        "gone": true
+      },
+      {
+        "name": "service/service.mbt:974:37: replace && with || in json_nonneg_int64 [m-f480cb5ddd2b06fc]",
+        "why": "Every id and total the tests parse is a small non-negative integer, so accepting any n >= 0 still yields the same Some value.",
+        "outcome": null,
+        "first_outcome": "survived",
+        "gone": true
+      }
+    ]
+  },
+  "added_lines": 130
+}

@@ -1,12 +1,12 @@
 {
   "suites": {
     "moonbit": {
-      "prod_lines": 3463,
-      "test_lines": 3399,
-      "tests": 63,
+      "prod_lines": 3529,
+      "test_lines": 3629,
+      "tests": 64,
       "failures": 0,
       "test_seconds": 0.658,
-      "covered_lines": 775,
+      "covered_lines": 781,
       "uncovered_lines": 630
     }
   },
@@ -133,14 +133,6 @@
     },
     {
       "suite": "moonbit",
-      "file": "service/service.mbt",
-      "start": 18,
-      "end": 1169,
-      "hash": "c1f76a89c041665d",
-      "reason": "run through the built program by cmd/main/main_wbtest.mbt async tests (doctor, worktree create/list/set/remove/clear, terminal open/run/ready/send/press/deliver/screen/list/close, signal and stale-run cleanup, retry and error handling)"
-    },
-    {
-      "suite": "moonbit",
       "file": "help/parse.mbt",
       "start": 148,
       "end": 152,
@@ -178,8 +170,8 @@
   ],
   "measured": {
     "moonbit": {
-      "uncovered_lines": 635,
-      "test_seconds": 2.891
+      "uncovered_lines": 658,
+      "test_seconds": 4.787
     }
   }
 }
