@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "factorium-rex/core"
 
 import {
@@ -47,6 +47,8 @@ pub fn sanitize_slug(String) -> String
 pub fn session_block_ids(@json.Json) -> Map[String, Bool]
 
 pub fn tail_lines(String, Int32) -> FixedArray[String]
+
+pub fn utf8_byte_len(String, unaligned? : Bool) -> Int64
 
 pub fn window_label_for_group(String?) -> String
 

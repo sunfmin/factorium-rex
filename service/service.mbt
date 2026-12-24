@@ -842,15 +842,7 @@ async fn handle_terminal_open(
 
 ///|
 async fn capture_run_output(handle : String) -> String {
-  match capture_screen(handle) {
-    Ok(content) => content
-    Err(e) if e.contains("too_large") =>
-      match capture_screen(handle, max_bytes=983040) {
-        Ok(content) => content
-        Err(_) => ""
-      }
-    Err(_) => ""
-  }
+  capture_screen(handle).unwrap_or("")
 }
 
 ///|
@@ -974,14 +966,56 @@ async fn is_process_running(handle : String) -> Result[Bool, String] {
 }
 
 ///|
+let format_max_bytes : Int32 = 983040
+
+///|
+fn json_nonneg_int64(v : Json?) -> Int64? {
+  match v {
+    Some(Number(n, ..)) if n >= 0.0 &&
+      n <= 9007199254740991.0 &&
+      n.to_int64().to_double() == n => Some(n.to_int64())
+    _ => None
+  }
+}
+
+///|
+async fn read_blob_from(
+  handle : String,
+  blob_id : Int64,
+  start : Int64,
+) -> Result[String, String] {
+  let out = StringBuilder()
+  let mut offset = start
+  let mut first = true
+  for ;; {
+    let payload = "{\"id\":\{blob_id},\"offset\":\{offset},\"max_bytes\":\{format_max_bytes}}"
+    let reply = match
+      rex_json([
+        "block", "call", "-s", handle, "-b", handle, "blob_read", payload,
+      ]) {
+      Ok(v) => v
+      Err(e) => return Err(e)
+    }
+    guard json_obj(Some(reply)) is Some(m) &&
+      m.get("data") is Some(String(data)) else {
+      return Err("rex blob_read returned invalid reply")
+    }
+    out.write_string(data)
+    if m.get("eof") is Some(True) || data == "" {
+      break
+    }
+    offset = offset + @core.utf8_byte_len(data, unaligned=first && start > 0L)
+    first = false
+  }
+  Ok(out.to_string())
+}
+
+///|
 async fn capture_screen(
   handle : String,
-  max_bytes? : Int32,
+  tail_lines? : Int32,
 ) -> Result[String, String] {
-  let payload = match max_bytes {
-    Some(n) => "{\"format\":\"text\",\"trim\":true,\"max_bytes\":\{n}}"
-    None => "{\"format\":\"text\",\"trim\":true}"
-  }
+  let payload = "{\"format\":\"text\",\"trim\":true,\"max_bytes\":\{format_max_bytes}}"
   let formatted = match
     rex_json(["block", "call", "-s", handle, "-b", handle, "format", payload]) {
     Ok(v) => v
@@ -990,7 +1024,33 @@ async fn capture_screen(
   guard json_obj(Some(formatted)) is Some(m) else {
     return Err("rex format returned non-object")
   }
-  Ok(json_str(m.get("content")))
+  let content = json_str(m.get("content"))
+  guard !(m.get("eof") is Some(True)) &&
+    json_nonneg_int64(m.get("id")) is Some(blob_id) else {
+    return Ok(content)
+  }
+  let head_bytes = @core.utf8_byte_len(content)
+  if tail_lines is Some(min_lines) &&
+    json_nonneg_int64(m.get("total")) is Some(total) &&
+    total > head_bytes {
+    let needed = if min_lines <= 0 { 1 } else { min_lines }
+    let est = needed.to_int64() * 512L
+    let mut window = if est > 131072L { est } else { 131072L }
+    while total > window && total - window > head_bytes {
+      let tail = match read_blob_from(handle, blob_id, total - window) {
+        Ok(s) => s
+        Err(e) => return Err(e)
+      }
+      if tail.find("\n") is Some(i) {
+        let cleaned = tail[i + 1:].to_owned()
+        if cleaned != "" && @core.tail_lines(cleaned, needed).length() >= needed {
+          return Ok(cleaned)
+        }
+      }
+      window = window * 2L
+    }
+  }
+  read_blob_from(handle, blob_id, head_bytes).map(rest => content + rest)
 }
 
 ///|
@@ -1000,7 +1060,7 @@ async fn handle_terminal_screen(handle : String, lines : Int32) -> @core.Answer 
     Err(e) => return @core.Answer::backend(e)
     Ok(true) => ()
   }
-  match capture_screen(handle) {
+  match capture_screen(handle, tail_lines=lines) {
     Ok(content) =>
       @core.Answer::ScreenRunning(lines=@core.tail_lines(content, lines))
     Err(e) if @core.is_not_found_error(e) => @core.Answer::ScreenExited
@@ -1025,7 +1085,7 @@ async fn handle_terminal_ready(
       Some("idle" | "done" | "blocked" | "error") => return @core.Answer::Ok
       _ => ()
     }
-    match capture_screen(handle) {
+    match capture_screen(handle, tail_lines=@core.default_screen_lines) {
       Ok(content) => {
         let trimmed = content.trim().to_owned()
         if trimmed != "" && prev == Some(trimmed) {

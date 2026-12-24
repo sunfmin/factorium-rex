@@ -669,16 +669,7 @@ pub fn prepare_send_chunks(
     cur = 6
   }
   for ch in body {
-    let cp = ch.to_int()
-    let n = if cp <= 0x7F {
-      1
-    } else if cp <= 0x7FF {
-      2
-    } else if cp <= 0xFFFF {
-      3
-    } else {
-      4
-    }
+    let n = char_utf8_len(ch)
     flush_if_full(n)
     buf.write_char(ch)
     cur = cur + n
@@ -692,4 +683,38 @@ pub fn prepare_send_chunks(
     chunks.push(buf.to_string())
   }
   chunks
+}
+
+///|
+fn char_utf8_len(ch : Char) -> Int32 {
+  let cp = ch.to_int()
+  if cp <= 0x7F {
+    1
+  } else if cp <= 0x7FF {
+    2
+  } else if cp <= 0xFFFF {
+    3
+  } else {
+    4
+  }
+}
+
+///|
+/// Returns the UTF-8 byte length of `text`. When `unaligned` is true (an
+/// arbitrary non-zero Rex `blob_read` seek offset), up to 3 leading U+FFFD
+/// replacement characters count as 1 raw continuation byte each instead of 3.
+pub fn utf8_byte_len(text : String, unaligned~ : Bool = false) -> Int64 {
+  let mut n : Int64 = 0L
+  let mut lead = 0
+  let mut at_start = unaligned
+  for ch in text {
+    if at_start && ch == '\u{FFFD}' && lead < 3 {
+      lead = lead + 1
+      n = n + 1L
+    } else {
+      at_start = false
+      n = n + char_utf8_len(ch).to_int64()
+    }
+  }
+  n
 }
