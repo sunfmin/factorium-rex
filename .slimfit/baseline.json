@@ -75,14 +75,6 @@
     },
     {
       "suite": "moonbit",
-      "file": "help/request.mbt",
-      "prod_lines": 410,
-      "commits_90d": 5,
-      "commits_total": 5,
-      "reason": "Owned and hash-verified by tide-cli's skeleton (all 5 commits in 90d are tide-cli skeleton upgrades 25->32->36->37->38, three of them 1-line header bumps, with zero local churn; editing locally fails tide-cli doctor or forks it off skeleton upgrades), and already deep inside the help package: FieldType, Help::request_source, Help::request, opaque Fields, tagged, and nullable encapsulate request schema validation (field_faults), code generation, argv-to-JSON extraction, and unknown-key-refusing JSON decoding behind one cohesive public seam tested strictly black-box in help_test.mbt and request_test.mbt"
-    },
-    {
-      "suite": "moonbit",
       "file": "help/help.mbt",
       "prod_lines": 580,
       "commits_90d": 10,
@@ -104,6 +96,14 @@
       "commits_90d": 10,
       "commits_total": 10,
       "reason": "Owned and hash-verified by tide-cli's skeleton (all 10 commits in 90d are initial generation plus tide-cli upgrade 19->20->22->25->32->36->37->38->39->40, with zero local churn; editing locally forks off skeleton upgrades or fails tide-cli doctor), and exports zero public symbols: purely package-private Markdown helpers (lines, heading nesting, opening sentence extraction, list-item indentation) encapsulated inside the help package"
+    },
+    {
+      "suite": "moonbit",
+      "file": "help/request.mbt",
+      "prod_lines": 410,
+      "commits_90d": 10,
+      "commits_total": 10,
+      "reason": "Owned and hash-verified by tide-cli skeleton 48 (all 10 commits in 90d are tide-cli upgrade bumps 25->32->36->37->38->39->40->42->43->48, zero local churn; editing locally forks off skeleton upgrades or fails tide-cli doctor), and already deep inside the help package: FieldType, Help::request_source, Help::request, opaque Fields, tagged, and nullable encapsulate request schema validation (field_faults), code generation, argv-to-JSON extraction, and unknown-key-refusing JSON decoding behind one cohesive public seam tested strictly black-box in help_test.mbt and request_test.mbt"
     }
   ],
   "kept_spans": [
