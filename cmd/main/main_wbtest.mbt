@@ -2185,6 +2185,8 @@ async test "terminal --help documents one session, window per group, and split p
   assert_true(out.contains("window for `--group` (default `watch`)"))
   assert_true(out.contains("closes the block when it finishes or is ended"))
   assert_true(out.contains("`factorium:<name>` uses window `<name>`"))
+  assert_true(out.contains("What outlives a closed block"))
+  assert_true(out.contains("`$$` is the block's session id"))
 }
 
 ///|

@@ -91,6 +91,10 @@ impl @help.Command for Command with fn help(self) {
           #|Opens, runs, inspects, types at, lists and closes Rex terminal blocks.
           #|
           #|Answers one JSON object per verb: `{"handle": "…"}` for `open`, `{"exit_code": <int|null>, "timed_out": <bool>, "output": "…"}` for `run`, `{"delivery": "submitted"|"queued"}` for `deliver`, `{"status": "running", "lines": […]}` or `{"status": "exited"}` for `screen`, `{"terminals": [{"handle", "title"}]}` for `list`, and `{"ok": true}` for `ready`, `send`, `press` and `close`.
+          #|
+          #|**What outlives a closed block.** `run` (its command exited, `--timeout` passed, or itself ended by a signal) and `close` end processes only by closing the block, which reaches the command's own process group and nothing else. Closed while the command runs, that group gets SIGHUP, and a member that ignores it is ended too. Once the command has exited by itself, what it left in its group gets SIGHUP only, so one that ignores it lives on. A process in a group of its own (`setpgid`) or a session of its own (`setsid`) gets no signal and lives on in every case.
+          #|
+          #|To find those left: the `--command` line's `$$` is the block's session id, which every process it started keeps, in a group of its own or not, unless it called `setsid`. Write it to a file (`--command 'echo $$ > sid; …'`), then compare each pid's `getsid(pid)` with it; macOS `pgrep` has no option for it.
         ),
         args=[
           @help.Arg::positional("verb", help="The terminal operation to run.", values=[
