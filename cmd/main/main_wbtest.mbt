@@ -2601,3 +2601,50 @@ async test "worktree remove leaves git no record when an older meta record names
   let listed = git_worktrees(repo)
   assert_false(lists_worktree(listed, path), msg=listed)
 }
+
+///|
+/// The request `argv` asks, or the refusal's message.
+fn asked(argv : Array[String]) -> Result[@core.Request, String] {
+  match manual().parse(argv) {
+    Run(command, args) =>
+      Ok(request(command, args)) catch {
+        Usage(why) => Err(why)
+      }
+    Refused(why) => Err(why)
+    Answer(_) => Err("help")
+  }
+}
+
+///|
+test "a verb's request holds what it was given, or names the first argument it lacks" {
+  assert_eq(
+    asked(["worktree", "create", "--repo", "/r", "--branch", "b"]),
+    Err("`worktree create` requires `--name`"),
+  )
+  // An empty comment is one given, which clears it; no name leaves it alone.
+  assert_eq(
+    asked(["worktree", "set", "--path", "/w", "--comment", ""]),
+    Ok(WorktreeSet(path="/w", name=None, comment=Some(""))),
+  )
+  assert_eq(
+    asked(["worktree", "remove", "--path", "/w", "--force"]),
+    Ok(WorktreeRemove(path="/w", force=true)),
+  )
+  assert_eq(
+    asked(["terminal", "ready", "--handle", "h"]),
+    Ok(TerminalReady(handle="h", timeout=60)),
+  )
+  let run = ["terminal", "run", "--dir", "/d", "--title", "t", "--command", "c"]
+  assert_eq(
+    asked(run),
+    Ok(TerminalRun(dir="/d", title="t", command="c", group=None, timeout=None)),
+  )
+  assert_eq(
+    asked([..run, "--timeout", "0"]),
+    Err("`--timeout` must be a positive integer"),
+  )
+  assert_eq(
+    asked(["terminal", "screen", "--handle", "h", "--lines", "many"]),
+    Err("`--lines` must be a positive integer"),
+  )
+}

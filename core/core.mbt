@@ -260,11 +260,8 @@ pub fn Answer::exit_code(
 }
 
 ///|
-/// Parses a positive integer option with a fallback default.
-pub fn parse_positive(text : String, default : Int32) -> Int32? {
-  if text == "" {
-    return Some(default)
-  }
+/// `text` as a positive integer; `None` when it is not one.
+pub fn parse_positive(text : String) -> Int32? {
   let mut acc : Int32 = 0
   for ch in text {
     if ch < '0' || ch > '9' {
