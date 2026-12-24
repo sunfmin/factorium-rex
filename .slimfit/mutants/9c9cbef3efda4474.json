@@ -1,0 +1,7 @@
+{
+  "tree": "d11b7d39f549ed572ff1f1a95a6a482a0da0c2c5+d1fba762150c532c",
+  "picker": "grok:01a2a994-efa9-7472-b692-ce128e4b9013:grok-4.7-build",
+  "author": "claude-code:fff3d4f4-d44d-5839-adee-2dafb8efc422:opus",
+  "none": "The change only adds help prose and two string-contains assertions, and slimfit lists no mutant candidates to run.",
+  "added_lines": 4
+}
