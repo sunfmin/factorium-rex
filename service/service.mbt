@@ -969,11 +969,9 @@ async fn is_process_running(handle : String) -> Result[Bool, String] {
 let format_max_bytes : Int32 = 983040
 
 ///|
-fn json_nonneg_int64(v : Json?) -> Int64? {
+fn json_int64(v : Json?) -> Int64? {
   match v {
-    Some(Number(n, ..)) if n >= 0.0 &&
-      n <= 9007199254740991.0 &&
-      n.to_int64().to_double() == n => Some(n.to_int64())
+    Some(Number(n, ..)) => Some(n.to_int64())
     _ => None
   }
 }
@@ -1026,17 +1024,13 @@ async fn capture_screen(
   }
   let content = json_str(m.get("content"))
   guard !(m.get("eof") is Some(True)) &&
-    json_nonneg_int64(m.get("id")) is Some(blob_id) else {
+    json_int64(m.get("id")) is Some(blob_id) else {
     return Ok(content)
   }
   let head_bytes = @core.utf8_byte_len(content)
-  if tail_lines is Some(min_lines) &&
-    json_nonneg_int64(m.get("total")) is Some(total) &&
-    total > head_bytes {
-    let needed = if min_lines <= 0 { 1 } else { min_lines }
-    let est = needed.to_int64() * 512L
-    let mut window = if est > 131072L { est } else { 131072L }
-    while total > window && total - window > head_bytes {
+  if tail_lines is Some(needed) && json_int64(m.get("total")) is Some(total) {
+    let mut window = 131072L
+    while total - window > head_bytes {
       let tail = match read_blob_from(handle, blob_id, total - window) {
         Ok(s) => s
         Err(e) => return Err(e)
