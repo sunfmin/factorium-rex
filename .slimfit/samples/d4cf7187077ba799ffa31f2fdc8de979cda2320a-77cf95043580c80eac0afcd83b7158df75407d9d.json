@@ -1,0 +1,24 @@
+{
+  "tip": "d4cf7187077ba799ffa31f2fdc8de979cda2320a",
+  "from": "77cf95043580c80eac0afcd83b7158df75407d9d",
+  "pool": 3,
+  "drawn": {
+    "moonbit": [
+      {
+        "name": "cmd/main/main.mbt:266:8: replace given == \"\" with true in request [m-0ea1275c1f226660]",
+        "outcome": "killed",
+        "at": "14:8"
+      },
+      {
+        "name": "cmd/main/main.mbt:266:8: replace given == \"\" with false in request [m-3072835406c86745]",
+        "outcome": "killed",
+        "at": "14:8"
+      },
+      {
+        "name": "cmd/main/main.mbt:266:14: replace == with != in request [m-cb2bba8367dd0d63]",
+        "outcome": "killed",
+        "at": "14:14"
+      }
+    ]
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "tree": "d4cf7187077ba799ffa31f2fdc8de979cda2320a+d1fba762150c532c",
+  "picker": "grok:01a2aa21-2f33-71b1-ab4f-b05aeb4048b9:grok-4.7-build",
+  "author": "claude-code:ff089f56-9687-5d3c-9423-2d48e6e76ba2:opus",
+  "picks": {
+    "moonbit": [
+      {
+        "name": "cmd/main/main.mbt:303:49: replace false with true in request [m-46f708b15e8d7955]",
+        "why": "The new request test only removes with --force, so unwrap_or's false default is never taken and a forced remove without the flag can still pass.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      }
+    ]
+  },
+  "added_lines": 93
+}

@@ -171,7 +171,7 @@
   "measured": {
     "moonbit": {
       "uncovered_lines": 573,
-      "test_seconds": 3.499
+      "test_seconds": 4.63
     }
   }
 }
