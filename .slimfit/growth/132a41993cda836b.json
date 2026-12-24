@@ -1,0 +1,10 @@
+{
+  "tree": "96adc8fb11ea82877cdb28004428fd2c2c29293b+d12ae47aa9c4628d",
+  "lines": 72,
+  "serves": "factorium-rex#35",
+  "considered": "reusing core tail_lines and UTF-8 char sizing, service json_obj/json_str, and removing FormatReply, parse_format_reply, parse_blob_read_reply, tail_window_bytes, drop_partial_first_line, complete_line_count, and the old too_large retry",
+  "reviewer": "agy:10cb549a-a93b-4984-ae42-672a44061a7e:default",
+  "author": "agy:048be31d-81aa-548d-88da-935468ffc60f:default",
+  "cut": "core/core.mbt: delete complete_line_count and reuse existing tail_lines(cleaned, needed).length() >= needed in service/service.mbt; delete single-use wrappers tail_window_bytes and drop_partial_first_line and inline the newline find and 128 KiB window max at their sole call site in service/service.mbt (dropping the duplicate min_lines <= 0 clamp); delete FormatReply, parse_format_reply, and parse_blob_read_reply and reuse service/service.mbt's existing json_obj and json_str directly in capture_screen and read_blob_from (checking !(eof is Some(True))); service/service.mbt: delete the unreachable consumed <= 0L break in read_blob_from (non-empty data always yields >= 1 raw byte) and simplify capture_screen's trailing match on read_blob_from to .map(rest => content + rest).",
+  "answer": "Applied every cut named by the reviewer (reducing net growth from 141 to 72 lines): deleted complete_line_count and reused tail_lines with a non-empty guard, deleted tail_window_bytes and drop_partial_first_line and inlined them in capture_screen, deleted FormatReply/parse_format_reply/parse_blob_read_reply and reused service json_obj/json_str with a local json_nonneg_int64 helper, merged blob_chunk_raw_bytes into utf8_byte_len(unaligned~), removed the unreachable consumed <= 0L break, and simplified capture_screen trailing read_blob_from to .map."
+}

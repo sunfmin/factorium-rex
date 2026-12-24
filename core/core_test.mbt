@@ -362,16 +362,6 @@ test "Answer wire JSON round-trips all variants and rejects malformed payloads" 
 }
 
 ///|
-fn utf8_byte_len(s : String) -> Int32 {
-  let scratch : FixedArray[Byte] = FixedArray::make(4, b'\x00')
-  let mut n = 0
-  for ch in s {
-    n = n + scratch.set_utf8_char(0, ch)
-  }
-  n
-}
-
-///|
 test "bracketed_paste_enabled reads mode 2004 from Rex modes JSON" {
   let off : Json = {
     "modes": [
@@ -413,7 +403,7 @@ test "prepare_send_chunks brackets, sanitizes, and chunks UTF-8 safely" {
   )
   assert_eq(tight.join(""), "\u{1b}[200~123µ─🚀\u{1b}[201~")
   for chunk in tight {
-    assert_true(utf8_byte_len(chunk) <= 10)
+    assert_true(@core.utf8_byte_len(chunk) <= 10L)
   }
   assert_eq(tight.last(), Some("\u{1b}[201~"))
 
@@ -449,12 +439,12 @@ test "prepare_send_chunks brackets, sanitizes, and chunks UTF-8 safely" {
     "• item … " +
     "a".repeat(1200) +
     "END"
-  assert_true(utf8_byte_len(report) > 2048)
+  assert_true(@core.utf8_byte_len(report) > 2048L)
   for bracketed in [true, false] {
     let chunks = @core.prepare_send_chunks(report, bracketed~)
     assert_true(chunks.length() > 4)
     for chunk in chunks {
-      assert_true(utf8_byte_len(chunk) <= 500)
+      assert_true(@core.utf8_byte_len(chunk) <= 500L)
     }
     let joined = chunks.join("")
     if bracketed {
@@ -463,4 +453,24 @@ test "prepare_send_chunks brackets, sanitizes, and chunks UTF-8 safely" {
       assert_eq(joined, report)
     }
   }
+}
+
+///|
+test "utf8_byte_len measures UTF-8 bytes and unaligned blob_read replacement prefix" {
+  assert_eq(@core.utf8_byte_len(""), 0L)
+  assert_eq(@core.utf8_byte_len("abc"), 3L)
+  assert_eq(@core.utf8_byte_len("µ─🚀"), 9L)
+  assert_eq(@core.utf8_byte_len("abc", unaligned=true), 3L)
+  assert_eq(@core.utf8_byte_len("\u{FFFD}─", unaligned=true), 4L)
+  assert_eq(@core.utf8_byte_len("\u{FFFD}\u{FFFD}─", unaligned=true), 5L)
+  assert_eq(
+    @core.utf8_byte_len("\u{FFFD}\u{FFFD}\u{FFFD}─", unaligned=true),
+    6L,
+  )
+  assert_eq(
+    @core.utf8_byte_len("\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}a", unaligned=true),
+    7L,
+  )
+  assert_eq(@core.utf8_byte_len("a\u{FFFD}b", unaligned=true), 5L)
+  assert_eq(@core.utf8_byte_len("\u{FFFD}─"), 6L)
 }

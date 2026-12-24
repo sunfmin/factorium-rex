@@ -1815,125 +1815,326 @@ async test "terminal ready screen-stability/exit/timeout and deliver interrupt+q
 }
 
 ///|
-async test "terminal run retries format on too_large and closes block when mark_run_block fails" {
-  let exe = binary()
-  let dir = @scratch.dir("run-err")
-  defer @async.protect_from_cancel(() => @scratch.remove(dir))
-  let wt_root = "\{dir}/worktrees"
-  let wt_root_bad = "\{dir}/worktrees-bad"
-  @fs.mkdir(wt_root, recursive=true, allow_existing=true)
-  @fs.mkdir(wt_root_bad, recursive=true, allow_existing=true)
+/// Runs `f` with a persistent fake `rex` serving >1 MiB scrollback buffers over
+/// FIFOs, mirroring Rex's `format(max_bytes)` + `blob_read(id, offset, max_bytes)`
+/// and returning `413 too_large` when `format` omits `max_bytes`.
+async fn with_big_rex(
+  dir : String,
+  f : async (String, String, String, String, String) -> Unit,
+) -> Unit {
+  @fs.mkdir(dir, recursive=true, allow_existing=true)
+  let req_fifo = "\{dir}/rex-req.fifo"
+  let resp_fifo = "\{dir}/rex-resp.fifo"
+  let server_py = "\{dir}/big-rex-server.py"
+  let script = "\{dir}/fake-rex-big.sh"
   let close_log = "\{dir}/closed.log"
-  let fmt_log = "\{dir}/fmt.log"
   let proc_log = "\{dir}/proc.log"
-  let script = "\{dir}/fake-rex-run-err.sh"
-  let body =
-    $|#!/bin/sh
-    $|if [ "$1" = "-S" ]; then shift 2; fi
-    $|case "$1 $2" in
-    $|  "ls --json")
-    $|    echo '{"sessions":[{"session_id":"session:1","label":"factorium"}]}'
-    $|    ;;
-    $|  "session inspect")
-    $|    echo '{"session_id":"session:1","label":"factorium","windows":[]}'
-    $|    ;;
-    $|  "window new")
-    $|    wlabel="$5"
-    $|    printf '{"window_id":"w:%s","block_id":"block:%s"}\{"\\n"}' "$wlabel" "$wlabel"
-    $|    ;;
-    $|  "block rename")
-    $|    exit 0
-    $|    ;;
-    $|  "block call")
-    $|    handle="$4"
-    $|    method="$7"
-    $|    payload="$8"
-    $|    case "$method" in
-    $|      process)
-    $|        echo "$handle" >> "\{proc_log}"
-    $|        echo '{"last_exit":{"exit_code":0}}'
-    $|        ;;
-    $|      format)
-    $|        echo "$payload" >> "\{fmt_log}"
-    $|        case "$payload" in
-    $|          *'"max_bytes":983040'*)
-    $|            printf '%s\{"\\n"}' '{"content":"capped-out\{"\\n"}"}'
-    $|            ;;
-    $|          *)
-    $|            echo "Error: too_large" >&2
-    $|            exit 1
-    $|            ;;
-    $|        esac
-    $|        ;;
-    $|      *)
-    $|        echo "unexpected method: $method" >&2
-    $|        exit 1
-    $|        ;;
-    $|    esac
-    $|    ;;
-    $|  "block close")
-    $|    echo "$4" >> "\{close_log}"
-    $|    exit 0
-    $|    ;;
-    $|  *)
-    $|    echo "unexpected: $*" >&2
-    $|    exit 1
-    $|    ;;
-    $|esac
+  let rpc_log = "\{dir}/rpc.log"
+  let tick_file = "\{dir}/tick.txt"
+  let _ = @process.run(
+    "mkfifo",
+    [req_fifo, resp_fifo],
+    stdout=Collect,
+    stderr=Collect,
+  )
+  let py =
+    $|import json, os
     $|
-  @fs.write_text(script, body, create_mode=CreateOrTruncate, permission=0o755)
-
-  // 1. `capture_run_output` retries `format` with `max_bytes=983040` on `too_large`.
-  let (c1, o1, e1) = run(
-    [
-      "terminal", "run", "--dir", dir, "--title", "big", "--command", "true", "--group",
-      "factorium:big",
-    ],
-    exe~,
-    extra_env={
-      "FACTORIUM_REX_BIN": script,
-      "FACTORIUM_REX_WORKTREES": wt_root,
-    },
-  )
-  assert_eq((c1, e1), (0, ""))
-  assert_eq(@json.parse(o1), {
-    "exit_code": 0,
-    "timed_out": false,
-    "output": "capped-out\n",
+    $|REQ = "\{req_fifo}"
+    $|RESP = "\{resp_fifo}"
+    $|CLOSE_LOG = "\{close_log}"
+    $|PROC_LOG = "\{proc_log}"
+    $|RPC_LOG = "\{rpc_log}"
+    $|TICK_FILE = "\{tick_file}"
+    $|NL = chr(10)
+    $|
+    $|# Precompute >1 MiB UTF-8 scrollback buffers once so each RPC is ~1 ms.
+    $|DEFAULT_RAW = (
+    $|    "HEAD-0001" + NL + "HEAD-0002" + NL
+    $|    + ("MID-LINE-00000-" + ("─" * 30) + NL) * 11500
+    $|    + NL.join(["TAIL-0001", "TAIL-0002", "TAIL-0003", "TAIL-0004", "TAIL-0005"]) + NL
+    $|).encode("utf-8")
+    $|WIDE_RAW = (
+    $|    NL.join(f"WIDE-{i:04d}-" + ("─" * 1490) for i in range(1, 301)) + NL
+    $|).encode("utf-8")
+    $|CHANGING_HEAD = "HEAD-LINE-0001" + NL + ("H" * 100 + NL) * 11000
+    $|ticks = 0
+    $|
+    $|def scrollback_for(handle, advance=False):
+    $|    global ticks
+    $|    if handle == "block:wide-lines":
+    $|        return WIDE_RAW
+    $|    if handle == "block:ready-changing":
+    $|        if advance:
+    $|            ticks += 1
+    $|            with open(TICK_FILE, "w") as f:
+    $|                f.write(str(ticks))
+    $|        tail_tag = "TICK-1" if ticks <= 1 else "STABLE-PROMPT>"
+    $|        return (CHANGING_HEAD + f"TAIL-LINE-A{NL}{tail_tag}{NL}").encode("utf-8")
+    $|    return DEFAULT_RAW
+    $|
+    $|def align_end(raw, offset, end):
+    $|    if end >= len(raw):
+    $|        return len(raw)
+    $|    while end > offset and (raw[end] & 0xC0) == 0x80:
+    $|        end -= 1
+    $|    return end
+    $|
+    $|def slice_utf8_json_bounded(raw, offset, max_bytes):
+    $|    limit = min(max_bytes, 983040)
+    $|    end = align_end(raw, offset, min(len(raw), offset + limit))
+    $|    while True:
+    $|        text = raw[offset:end].decode("utf-8", errors="replace")
+    $|        jlen = len(json.dumps(text, ensure_ascii=False).encode("utf-8")) - 2
+    $|        if jlen <= limit or end <= offset:
+    $|            return text, end >= len(raw)
+    $|        end = align_end(raw, offset, max(offset, end - max(1, jlen - limit)))
+    $|
+    $|def handle(args):
+    $|    if len(args) >= 2 and args[0] == "-S":
+    $|        args = args[2:]
+    $|    cmd = " ".join(args[:2])
+    $|    if cmd == "ls --json":
+    $|        return 0, {"sessions": [{"session_id": "session:1", "label": "factorium"}]}
+    $|    if cmd == "session inspect":
+    $|        return 0, {"session_id": "session:1", "label": "factorium", "windows": []}
+    $|    if cmd == "window new":
+    $|        wlabel = args[4]
+    $|        return 0, {"window_id": f"w:{wlabel}", "block_id": f"block:{wlabel}"}
+    $|    if cmd == "block rename":
+    $|        return 0, None
+    $|    if cmd == "block close":
+    $|        with open(CLOSE_LOG, "a") as f:
+    $|            f.write(args[3] + NL)
+    $|        return 0, None
+    $|    if cmd == "block call":
+    $|        h, method, payload = args[3], args[6], json.loads(args[7])
+    $|        if method == "process":
+    $|            with open(PROC_LOG, "a") as f:
+    $|                f.write(h + NL)
+    $|            if h in ("block:big-run", "block:nomark"):
+    $|                return 0, {"last_exit": {"exit_code": 0}}
+    $|            return 0, {"last_exit": None, "child": {"pid": 1, "name": "claude", "cwd": "/tmp"}}
+    $|        if method == "program_status":
+    $|            return 0, {"records": []}
+    $|        if method == "format":
+    $|            with open(RPC_LOG, "a") as f:
+    $|                f.write(f"format:{h}:{json.dumps(payload, sort_keys=True)}{NL}")
+    $|            raw = scrollback_for(h, advance=True)
+    $|            max_bytes = payload.get("max_bytes", 0)
+    $|            if not max_bytes:
+    $|                if len(raw) > 1048576:
+    $|                    return 1, "Error: stream response failed: control response exceeds 1048576 bytes (status=413 code=too_large)"
+    $|                return 0, {"content": raw.decode("utf-8")}
+    $|            text, eof = slice_utf8_json_bounded(raw, 0, max_bytes)
+    $|            if eof:
+    $|                return 0, {"content": text, "total": len(raw), "eof": True}
+    $|            return 0, {"content": text, "id": 42, "total": len(raw)}
+    $|        if method == "blob_read":
+    $|            with open(RPC_LOG, "a") as f:
+    $|                f.write(f"blob_read:{h}:{json.dumps(payload, sort_keys=True)}{NL}")
+    $|            if payload.get("id") != 42:
+    $|                return 1, "Error: blob not_found"
+    $|            raw = scrollback_for(h)
+    $|            offset = payload.get("offset", 0)
+    $|            max_bytes = payload.get("max_bytes", 49152) or 49152
+    $|            cap = 100000 if h == "block:wide-lines" else max_bytes
+    $|            text, eof = slice_utf8_json_bounded(raw, offset, cap)
+    $|            return 0, {"id": 42, "data": text, "total": len(raw), "eof": eof}
+    $|        return 1, f"unexpected method: {method}"
+    $|    return 1, f"unexpected: {args}"
+    $|
+    $|while True:
+    $|    with open(REQ, "rb") as f:
+    $|        raw = f.read()
+    $|    args = [a.decode("utf-8") for a in raw.split(bytes([0]))[:-1]] if raw else []
+    $|    rc, reply = handle(args)
+    $|    with open(RESP, "w") as f:
+    $|        print(rc, file=f)
+    $|        if reply is not None:
+    $|            print(json.dumps(reply, ensure_ascii=False) if rc == 0 else reply, file=f)
+    $|
+  @fs.write_text(server_py, py, create_mode=CreateOrTruncate)
+  let sh =
+    $|#!/bin/sh
+    $|if [ "$#" -gt 0 ]; then
+    $|  printf '%s\{"\\0"}' "$@" > "\{req_fifo}"
+    $|else
+    $|  : > "\{req_fifo}"
+    $|fi
+    $|{
+    $|  read -r rc || exit 1
+    $|  if [ "$rc" != 0 ]; then exec >&2; fi
+    $|  cat
+    $|} < "\{resp_fifo}"
+    $|exit "$rc"
+    $|
+  @fs.write_text(script, sh, create_mode=CreateOrTruncate, permission=0o755)
+  @async.with_task_group(group => {
+    group.spawn_bg(no_wait=true, async fn() {
+      let _ = @process.run(
+        "python3",
+        [server_py],
+        stdin=Empty,
+        stdout=Collect,
+        stderr=Collect,
+        accepted_exit_code=_ => true,
+      )
+    })
+    f(script, close_log, proc_log, rpc_log, tick_file)
   })
-  let fmt_calls = @fs.read_text(fmt_log)
-    .trim()
-    .split("\n")
-    .map(v => v.to_owned())
-    .to_array()
-  assert_eq(fmt_calls.length(), 2)
-  assert_false(fmt_calls[0].contains("max_bytes"))
-  assert_true(fmt_calls[1].contains("\"max_bytes\":983040"))
-  assert_eq(@fs.read_text(close_log), "block:big\n")
+}
 
-  // 2. When `.runs` cannot be written (regular file), `terminal run` closes the block
-  // and returns a `backend` refusal without entering the polling loop.
-  @fs.remove(close_log, allow_missing=true)
-  @fs.remove(proc_log, allow_missing=true)
-  @fs.write_text(
-    "\{wt_root_bad}/.runs",
-    "not-a-dir",
-    create_mode=CreateOrTruncate,
-  )
-  let (c2, o2, e2) = run(
-    [
-      "terminal", "run", "--dir", dir, "--title", "nomark", "--command", "true",
-      "--group", "factorium:nomark",
-    ],
-    exe~,
-    extra_env={
-      "FACTORIUM_REX_BIN": script,
-      "FACTORIUM_REX_WORKTREES": wt_root_bad,
-    },
-  )
-  let _ = assert_backend_refused(c2, o2, e2)
-  assert_eq(@fs.read_text(close_log), "block:nomark\n")
-  assert_false(@fs.exists(proc_log))
+///|
+async test "terminal screen, ready, and run handle >1 MiB scrollback via format max_bytes + blob_read and return tail" {
+  let exe = binary()
+  let dir = @scratch.dir("big-scrollback")
+  defer @async.protect_from_cancel(() => @scratch.remove(dir))
+  @async.with_task_group(outer => {
+    let t_fast = outer.spawn(async fn() {
+      let d = "\{dir}/fast"
+      let wt_root = "\{d}/worktrees"
+      let wt_root_bad = "\{d}/worktrees-bad"
+      @fs.mkdir(wt_root, recursive=true, allow_existing=true)
+      @fs.mkdir(wt_root_bad, recursive=true, allow_existing=true)
+      with_big_rex(d, async fn(script, close_log, proc_log, rpc_log, _) {
+        let env = {
+          "FACTORIUM_REX_BIN": script,
+          "FACTORIUM_REX_WORKTREES": wt_root,
+        }
+
+        // 1. `terminal screen --lines 5` on >1 MiB scrollback seeks to tail and returns last 5 lines, NOT head.
+        let (cs, os, es) = run(
+          ["terminal", "screen", "--handle", "block:big-screen", "--lines", "5"],
+          exe~,
+          extra_env=env,
+        )
+        assert_eq((cs, es), (0, ""))
+        assert_eq(@json.parse(os), {
+          "status": "running",
+          "lines": [
+            "TAIL-0001", "TAIL-0002", "TAIL-0003", "TAIL-0004", "TAIL-0005",
+          ],
+        })
+        let rpc1 = @fs.read_text(rpc_log)
+        assert_true(rpc1.contains("\"max_bytes\": 983040"), msg=rpc1)
+        assert_true(rpc1.contains("blob_read:block:big-screen:"), msg=rpc1)
+        assert_false(rpc1.contains("\"offset\": 0"), msg=rpc1)
+
+        // 2. `terminal screen --lines 40` on wide lines (>4.5 KiB/line, >1.3 MiB total)
+        // expands the tail window, spans multi-chunk `blob_read`, and returns 40 intact tail lines.
+        let (cw, ow, ew) = run(
+          [
+            "terminal", "screen", "--handle", "block:wide-lines", "--lines", "40",
+          ],
+          exe~,
+          extra_env=env,
+        )
+        assert_eq((cw, ew), (0, ""))
+        let aw : @core.Answer = @json.from_json(@json.parse(ow))
+        guard aw is ScreenRunning(lines=wide_lines) else {
+          fail("expected ScreenRunning, got \{ow}")
+        }
+        assert_eq(wide_lines.length(), 40)
+        assert_true(wide_lines[0].has_prefix("WIDE-0261-"), msg=wide_lines[0])
+        assert_true(wide_lines[39].has_prefix("WIDE-0300-"), msg=wide_lines[39])
+        assert_false(wide_lines[0].contains("\u{FFFD}"), msg=wide_lines[0])
+
+        // 3. `terminal run` on >1 MiB output concatenates `format` + `blob_read` through EOF,
+        // returning full output including both head and tail (not only the leading 960 KiB head).
+        let (c1, o1, e1) = run(
+          [
+            "terminal", "run", "--dir", d, "--title", "big-run", "--command", "true",
+            "--group", "factorium:big-run",
+          ],
+          exe~,
+          extra_env=env,
+        )
+        assert_eq((c1, e1), (0, ""))
+        let run_ans : @core.Answer = @json.from_json(@json.parse(o1))
+        guard run_ans
+          is TerminalRan(exit_code=Some(0), timed_out=false, output~) else {
+          fail("expected TerminalRan, got \{o1}")
+        }
+        assert_true(output.has_prefix("HEAD-0001\nHEAD-0002\n"))
+        assert_true(
+          output.has_suffix(
+            "TAIL-0001\nTAIL-0002\nTAIL-0003\nTAIL-0004\nTAIL-0005\n",
+          ),
+        )
+        assert_true(@core.utf8_byte_len(output) > 1048576L)
+        assert_eq(@fs.read_text(close_log), "block:big-run\n")
+
+        // 4. When `.runs` cannot be written (regular file), `terminal run` closes the block
+        // and returns a `backend` refusal without entering the polling loop.
+        @fs.remove(close_log, allow_missing=true)
+        @fs.remove(proc_log, allow_missing=true)
+        @fs.write_text(
+          "\{wt_root_bad}/.runs",
+          "not-a-dir",
+          create_mode=CreateOrTruncate,
+        )
+        let (c2, o2, e2) = run(
+          [
+            "terminal", "run", "--dir", d, "--title", "nomark", "--command", "true",
+            "--group", "factorium:nomark",
+          ],
+          exe~,
+          extra_env={
+            "FACTORIUM_REX_BIN": script,
+            "FACTORIUM_REX_WORKTREES": wt_root_bad,
+          },
+        )
+        let _ = assert_backend_refused(c2, o2, e2)
+        assert_eq(@fs.read_text(close_log), "block:nomark\n")
+        assert_false(@fs.exists(proc_log))
+      })
+    })
+
+    // 5. `terminal ready` succeeds on >1 MiB scrollback (stable and changing-tail-then-stable).
+    let t_stable = outer.spawn(async fn() {
+      let d = "\{dir}/stable"
+      with_big_rex(d, async fn(script, _, _, _, _) {
+        let (cr, or_, er) = run(
+          [
+            "terminal", "ready", "--handle", "block:big-screen", "--timeout", "5",
+          ],
+          exe~,
+          extra_env={
+            "FACTORIUM_REX_BIN": script,
+            "FACTORIUM_REX_WORKTREES": "\{d}/worktrees",
+          },
+        )
+        assert_eq((cr, er), (0, ""))
+        assert_eq(@json.parse(or_), { "ok": true })
+      })
+    })
+    let t_changing = outer.spawn(async fn() {
+      let d = "\{dir}/changing"
+      with_big_rex(d, async fn(script, _, _, _, tick_file) {
+        let (cr, or_, er) = run(
+          [
+            "terminal", "ready", "--handle", "block:ready-changing", "--timeout",
+            "5",
+          ],
+          exe~,
+          extra_env={
+            "FACTORIUM_REX_BIN": script,
+            "FACTORIUM_REX_WORKTREES": "\{d}/worktrees",
+          },
+        )
+        assert_eq((cr, er), (0, ""))
+        assert_eq(@json.parse(or_), { "ok": true })
+        // Must have polled 3 times (tick 1 != tick 2, tick 2 == tick 3),
+        // proving it inspected the changing tail rather than the unchanging head.
+        assert_eq(@fs.read_text(tick_file).trim(), "3")
+      })
+    })
+
+    t_fast.wait()
+    t_stable.wait()
+    t_changing.wait()
+  })
 }
 
 ///|
