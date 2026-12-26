@@ -1,0 +1,7 @@
+{
+  "tree": "abe8b416ecb5ab4ad3818592fadd8e1d692af733+d1fba762150c532c",
+  "picker": "codex:01a2b0aa-81e5-7de0-8fa0-3349376215ba:default",
+  "author": "claude-code:2e4bd08d-9932-56b5-b75a-c3a192c78519:opus",
+  "none": "The change only updates terminal help text and adds assertions for it, and slimfit lists no mutation candidates.",
+  "added_lines": 8
+}
