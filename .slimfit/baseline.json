@@ -170,6 +170,14 @@
       "end": 339,
       "hash": "86b3372edec352bc",
       "reason": "run through the built program by cmd/main/main_wbtest.mbt tests (\"worktree and terminal commands round-trip against real git and fake rex\", \"terminal deliver and send preserve >2KB UTF-8 payloads atomically before Enter\", and \"terminal ready screen-stability/exit/timeout and deliver interrupt+queued fallback\")"
+    },
+    {
+      "suite": "moonbit",
+      "file": "cmd/main/main.mbt",
+      "start": 293,
+      "end": 297,
+      "hash": "669c110928319896",
+      "reason": "run through the built program by cmd/main/main_wbtest.mbt tests (\"worktree and terminal commands round-trip against real git and fake rex\", \"worktree clear propagates Rex failures, list drops unreadable meta alone, remove falls back\", and \"worktree create drops no git record but a stale one of its own path\")"
     }
   ],
   "kept_mutants": [
