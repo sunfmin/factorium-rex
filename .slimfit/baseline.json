@@ -170,6 +170,14 @@
       "end": 297,
       "hash": "669c110928319896",
       "reason": "run through the built program by cmd/main/main_wbtest.mbt tests (\"worktree and terminal commands round-trip against real git and fake rex\", \"worktree clear propagates Rex failures, list drops unreadable meta alone, remove falls back\", and \"worktree create drops no git record but a stale one of its own path\")"
+    },
+    {
+      "suite": "moonbit",
+      "file": "output/output.mbt",
+      "start": 11,
+      "end": 35,
+      "hash": "7949349a5b1239d4",
+      "reason": "run through the built program by cmd/main/main_wbtest.mbt tests: answer by \"doctor answers empty findings when git and rex run, exit 0\" and \"a command there is not is refused: usage, exit 2\" (stdout parsed as the one JSON object), markdown and print_line by \"--help answers the manual's index\" (stdout equal to the index) and \"--version names the binary and its stamped version\". words (line 19) has no caller here, as this tool answers JSON alone; the file is written and hash-checked by tide-cli's skeleton, so it is not deleted locally"
     }
   ],
   "kept_mutants": [
