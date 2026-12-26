@@ -803,3 +803,20 @@ test "words leaves a blank line inside a text empty, never indented" {
     "note:\n  one\n\n  two",
   )
 }
+
+///|
+test "a refused argv is answered as its command answers: --json before `--`, or a json command" {
+  let help = @help.Help::new("tool", text="Does things.", commands=[Say, Export])
+  assert_true(help.json(["say", "--bogus", "--json"]))
+  assert_true(help.json(["export", "--bogus"]))
+  assert_false(help.json(["say", "--bogus"]))
+  assert_false(help.json(["say", "--bogus", "--", "--json"]))
+}
+
+///|
+test "words writes an empty value as none, and a number or a boolean as itself" {
+  assert_eq(
+    @help.words({ "a": null, "b": [], "c": {}, "d": 3, "e": true }),
+    "a: none\nb: none\nc: none\nd: 3\ne: true",
+  )
+}
