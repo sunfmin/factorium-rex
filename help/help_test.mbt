@@ -812,3 +812,11 @@ test "a refused argv is answered as its command answers: --json before `--`, or 
   assert_false(help.json(["say", "--bogus"]))
   assert_false(help.json(["say", "--bogus", "--", "--json"]))
 }
+
+///|
+test "words writes an empty value as none, and a number or a boolean as itself" {
+  assert_eq(
+    @help.words({ "a": null, "b": [], "c": {}, "d": 3, "e": true }),
+    "a: none\nb: none\nc: none\nd: 3\ne: true",
+  )
+}
