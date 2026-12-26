@@ -742,3 +742,64 @@ test "multiline value help indents continuation lines under the item and keeps b
     msg=text,
   )
 }
+
+///|
+/// A tool whose commands differ only in how they answer.
+priv enum AnswerCmd {
+  Say
+  Watch
+  Export
+}
+
+///|
+impl @help.Command for AnswerCmd with fn help(self) {
+  match self {
+    Say => @help.CommandHelp::new("say", group="Run", text="Says.")
+    Watch =>
+      @help.CommandHelp::new("watch", group="Run", text="Watches.", stream=true)
+    Export =>
+      @help.CommandHelp::new("export", group="Run", text="Exports.", json=true)
+  }
+}
+
+///|
+test "a stream and a json command answer JSON without --json, named in its help; another only with it" {
+  let help = @help.Help::new("tool", text="Does things.", commands=[
+    Say,
+    Watch,
+    Export,
+  ])
+  assert_true(
+    help
+    .manual()
+    .contains("These answer JSON with or without it: `watch`, `export`."),
+  )
+  assert_true(help.json(["watch"]))
+  assert_true(help.json(["export"]))
+  assert_false(help.json(["say"]))
+  assert_true(help.json(["say", "--json"]))
+}
+
+///|
+test "--json declared by hand is a fault, the tool's or its command's" {
+  let own = @help.Arg::flag("json", help="By hand.")
+  for help in [tool(args=[own]), tool(cmd_args=[own])] {
+    let faults = try {
+      @help.check(help)
+      []
+    } catch {
+      @help.Faults(faults) => faults
+    }
+    assert_eq(faults, [
+      "`--json` of `tool` is declared by hand: it is the help library's shared flag, so remove the declaration and read it with `Help::json`",
+    ])
+  }
+}
+
+///|
+test "words leaves a blank line inside a text empty, never indented" {
+  assert_eq(
+    @help.words(Json::object({ "note": Json::string("one\n\ntwo") })),
+    "note:\n  one\n\n  two",
+  )
+}
