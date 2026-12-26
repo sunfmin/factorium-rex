@@ -1,0 +1,34 @@
+{
+  "tree": "d21b9f6449ad3da8489427fb9b0aebcc12055325+a3bb4a1aac42ba60",
+  "picker": "codex:01a2b472-a6bf-7442-abc0-5b42c826640a:default",
+  "author": "claude-code:048be31d-81aa-548d-88da-935468ffc60f:opus",
+  "picks": {
+    "moonbit": [
+      {
+        "name": "help/help.mbt:573:19: replace shared with true in Help::command_page [m-e9adb120a95cb6d8]",
+        "why": "Repeats shared argument descriptions under every command in the manual while preserving usage, which presence checks could miss.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "help/help.mbt:645:8: replace !self.args.is_empty() with true in Help::whole [m-cc60b3f0237a7a96]",
+        "why": "Tools with commands but no shared arguments would misleadingly announce shared arguments.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "help/help.mbt:645:8: replace !self.args.is_empty() with false in Help::whole [m-6e5c34c1d3448483]",
+        "why": "Suppresses the new explanation of inherited arguments even when shared arguments exist.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "help/help.mbt:718:73: replace true with false in Help::command_help [m-181fe9ae45a006d8]",
+        "why": "Standalone command help would omit shared argument descriptions while still showing those arguments in usage.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      }
+    ]
+  },
+  "added_lines": 11
+}

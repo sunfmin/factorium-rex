@@ -1,12 +1,12 @@
 {
   "suites": {
     "moonbit": {
-      "prod_lines": 3566,
-      "test_lines": 3739,
-      "tests": 69,
+      "prod_lines": 3572,
+      "test_lines": 3798,
+      "tests": 74,
       "failures": 0,
       "test_seconds": 0.658,
-      "covered_lines": 877,
+      "covered_lines": 886,
       "uncovered_lines": 573
     }
   },
@@ -210,8 +210,8 @@
   ],
   "measured": {
     "moonbit": {
-      "uncovered_lines": 583,
-      "test_seconds": 3.601
+      "uncovered_lines": 575,
+      "test_seconds": 5.501
     }
   }
 }

@@ -820,3 +820,58 @@ test "words writes an empty value as none, and a number or a boolean as itself" 
     "a: none\nb: none\nc: none\nd: 3\ne: true",
   )
 }
+
+///|
+/// A tool whose one command takes an argument of its own and the tool's.
+fn shared_tool() -> @help.Help[Cmd] {
+  tool(args=[@help.Arg::flag("loud", help="Shouts.")], cmd_args=[
+    @help.Arg::flag("fast", help="Hurries."),
+  ])
+}
+
+///|
+test "the manual lists the tool's arguments on its own page alone, and says each command takes them" {
+  let manual = shared_tool().manual()
+  let commands = manual.find("## Commands\n").unwrap()
+  assert_true(manual[:commands].contains("- `--loud`: Shouts.\n"))
+  assert_eq(
+    manual[commands:].to_owned(),
+    (
+      #|## Commands
+      #|
+      #|Each command takes the arguments of `tool` above too; they are not repeated under it.
+      #|
+      #|### Run
+      #|
+      #|#### `tool go`
+      #|
+      #|Goes.
+      #|
+      #|##### Usage
+      #|
+      #|```
+      #|tool go [OPTIONS]
+      #|```
+      #|
+      #|##### Arguments
+      #|
+      #|- `--fast`: Hurries.
+      #|
+    ),
+  )
+}
+
+///|
+test "a command's own page lists the tool's arguments after its own" {
+  assert_true(
+    shared_tool()
+    .command_help("go")
+    .contains("\n## Arguments\n\n- `--fast`: Hurries.\n- `--loud`: Shouts.\n"),
+  )
+}
+
+///|
+test "the manual of a tool that shares no argument, its command's `--json` its own, says nothing of shared ones" {
+  let help = tool(cmd_args=[@help.Arg::flag("json", help="Answers JSON.")])
+  assert_true(help.manual().contains("## Commands\n\n### Run\n"))
+}

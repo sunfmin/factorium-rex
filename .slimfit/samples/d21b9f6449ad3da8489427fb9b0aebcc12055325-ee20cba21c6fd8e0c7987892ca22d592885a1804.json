@@ -1,0 +1,29 @@
+{
+  "tip": "d21b9f6449ad3da8489427fb9b0aebcc12055325",
+  "from": "ee20cba21c6fd8e0c7987892ca22d592885a1804",
+  "pool": 4,
+  "drawn": {
+    "moonbit": [
+      {
+        "name": "help/help.mbt:657:74: replace false with true in Help::whole [m-a997681abfc45041]",
+        "outcome": "survived",
+        "at": "18:74"
+      },
+      {
+        "name": "help/help.mbt:573:19: replace shared with false in Help::command_page [m-fa92bbfed95b2e7d]",
+        "outcome": "survived",
+        "at": "11:19"
+      },
+      {
+        "name": "help/help.mbt:657:54: replace + with - in Help::whole [m-f2be4f6507f291ae]",
+        "outcome": "survived",
+        "at": "18:54"
+      },
+      {
+        "name": "help/help.mbt:580:42: replace false with true in Help::command_page [m-f82ce022966c4aff]",
+        "outcome": "survived",
+        "at": "18:42"
+      }
+    ]
+  }
+}
