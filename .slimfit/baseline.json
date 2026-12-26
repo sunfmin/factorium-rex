@@ -59,14 +59,6 @@
     },
     {
       "suite": "moonbit",
-      "file": "cmd/main/main.mbt",
-      "prod_lines": 429,
-      "commits_90d": 5,
-      "commits_total": 5,
-      "reason": "Already a deep, cohesive CLI adapter at the external binary seam: exports no public MoonBit symbols, co-locates the declarative @help.Command manual schema with argv-to-@core.Request parsing and JSON/exit-code dispatch into @service.handle, is tested strictly through the built binary in main_wbtest.mbt (plus @help.check), and its 5 commits in 90d were initial CLI verb/help additions rather than structural churn"
-    },
-    {
-      "suite": "moonbit",
       "file": "service/service.mbt",
       "prod_lines": 1005,
       "commits_90d": 16,
@@ -104,6 +96,14 @@
       "commits_90d": 10,
       "commits_total": 10,
       "reason": "Owned and hash-verified by tide-cli skeleton 48 (all 10 commits in 90d are tide-cli upgrade bumps 25->32->36->37->38->39->40->42->43->48, zero local churn; editing locally forks off skeleton upgrades or fails tide-cli doctor), and already deep inside the help package: FieldType, Help::request_source, Help::request, opaque Fields, tagged, and nullable encapsulate request schema validation (field_faults), code generation, argv-to-JSON extraction, and unknown-key-refusing JSON decoding behind one cohesive public seam tested strictly black-box in help_test.mbt and request_test.mbt"
+    },
+    {
+      "suite": "moonbit",
+      "file": "cmd/main/main.mbt",
+      "prod_lines": 354,
+      "commits_90d": 12,
+      "commits_total": 12,
+      "reason": "Already deep after 22b0387 consolidated parse_worktree/parse_terminal into one request() function (shrinking 429->354 lines): exports zero public symbols, co-locates the ~213 lines of declarative @help.Command manual schema with argv-to-@core.Request parsing and JSON/exit-code dispatch into @service.handle, while pure logic stays in core/ and effects behind service::handle. Splitting help prose from request() would create shallow coupling between option names and readers without hiding complexity; the 12 commits in 90d are initial build, help-prose updates, and the 22b0387 deepening rather than interface churn"
     }
   ],
   "kept_spans": [
@@ -138,6 +138,46 @@
       "end": 1223,
       "hash": "6a4e5615e5147e75",
       "reason": "run through the built program by cmd/main/main_wbtest.mbt async tests (doctor, worktree create/list/set/clear/remove, terminal open/run/ready/send/press/deliver/screen/list/close, layout/splits, signal cleanup, >1 MiB scrollback)"
+    },
+    {
+      "suite": "moonbit",
+      "file": "cmd/main/main.mbt",
+      "start": 346,
+      "end": 370,
+      "hash": "306a450ae213ed54",
+      "reason": "run through the built program by cmd/main/main_wbtest.mbt tests (\"worktree and terminal commands round-trip against real git and fake rex\", \"terminal list ignores user blocks, drops dead records, and sweeps stale runs without killing sessions\", \"--version names the binary and its stamped version\", \"--help answers the manual's index\", \"a command there is not is refused: usage, exit 2\", \"terminal run handles exit codes, tab close, timeout, and terminal list exclusion\", and \"doctor answers empty findings when git and rex run, exit 0\")"
+    },
+    {
+      "suite": "moonbit",
+      "file": "cmd/main/main.mbt",
+      "start": 218,
+      "end": 245,
+      "hash": "6076a3a2b64563f1",
+      "reason": "run through the built program by cmd/main/main_wbtest.mbt tests (\"doctor answers empty findings when git and rex run, exit 0\", \"a command there is not is refused: usage, exit 2\", \"worktree remove refuses uncommitted changes, naming them; --force removes\", \"doctor reports findings when git, rex, or Rex server fails\"); help() delegates to @help.Help::{index,topic_help} (tested in help/help_test.mbt and main_wbtest.mbt \"the manual is whole\") and writes stdout / calls @env.exit so no fast in-process test can assert it"
+    },
+    {
+      "suite": "moonbit",
+      "file": "cmd/main/main.mbt",
+      "start": 309,
+      "end": 315,
+      "hash": "8163a6600e169a95",
+      "reason": "run through the built program by cmd/main/main_wbtest.mbt tests (\"worktree and terminal commands round-trip against real git and fake rex\", \"one factorium session, window per group, watch window, and alternating largest-block splits\", and \"worktree clear propagates Rex failures, list drops unreadable meta alone, remove falls back\")"
+    },
+    {
+      "suite": "moonbit",
+      "file": "cmd/main/main.mbt",
+      "start": 333,
+      "end": 339,
+      "hash": "86b3372edec352bc",
+      "reason": "run through the built program by cmd/main/main_wbtest.mbt tests (\"worktree and terminal commands round-trip against real git and fake rex\", \"terminal deliver and send preserve >2KB UTF-8 payloads atomically before Enter\", and \"terminal ready screen-stability/exit/timeout and deliver interrupt+queued fallback\")"
+    },
+    {
+      "suite": "moonbit",
+      "file": "cmd/main/main.mbt",
+      "start": 293,
+      "end": 297,
+      "hash": "669c110928319896",
+      "reason": "run through the built program by cmd/main/main_wbtest.mbt tests (\"worktree and terminal commands round-trip against real git and fake rex\", \"worktree clear propagates Rex failures, list drops unreadable meta alone, remove falls back\", and \"worktree create drops no git record but a stale one of its own path\")"
     }
   ],
   "kept_mutants": [
