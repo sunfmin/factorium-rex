@@ -138,6 +138,14 @@
       "end": 1223,
       "hash": "6a4e5615e5147e75",
       "reason": "run through the built program by cmd/main/main_wbtest.mbt async tests (doctor, worktree create/list/set/clear/remove, terminal open/run/ready/send/press/deliver/screen/list/close, layout/splits, signal cleanup, >1 MiB scrollback)"
+    },
+    {
+      "suite": "moonbit",
+      "file": "cmd/main/main.mbt",
+      "start": 346,
+      "end": 370,
+      "hash": "306a450ae213ed54",
+      "reason": "run through the built program by cmd/main/main_wbtest.mbt tests (\"worktree and terminal commands round-trip against real git and fake rex\", \"terminal list ignores user blocks, drops dead records, and sweeps stale runs without killing sessions\", \"--version names the binary and its stamped version\", \"--help answers the manual's index\", \"a command there is not is refused: usage, exit 2\", \"terminal run handles exit codes, tab close, timeout, and terminal list exclusion\", and \"doctor answers empty findings when git and rex run, exit 0\")"
     }
   ],
   "kept_mutants": [
