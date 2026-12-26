@@ -1,0 +1,40 @@
+{
+  "tree": "6a237d04fd0379e11748bd0b4e44701ae54e612d+5da7b6cb5ebb19ab",
+  "picker": "codex:01a2b321-a9d8-71b2-a054-2f9b5ae8e7aa:default",
+  "author": "claude-code:6a2b574c-165b-5882-b3a8-542e0f3cf3f4:opus",
+  "picks": {
+    "moonbit": [
+      {
+        "name": "help/help.mbt:321:46: replace || with && in json_flag [m-7517356986f5c851]",
+        "why": "The manual could silently omit commands declared only as streams or only as JSON from the shared flag's description.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "help/help.mbt:339:13: replace || with && in by_hand [m-e1f5cf0ed9f03ce5]",
+        "why": "A hand-declared --json at only one scope could escape detection and collide with the shared flag.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "help/parse.mbt:175:9: replace || with && in Help::json [m-b8cdda1489f6a3c9]",
+        "why": "Explicit --json and implicit JSON output should each work independently, including when argument parsing fails.",
+        "outcome": "killed",
+        "first_outcome": "killed"
+      },
+      {
+        "name": "help/parse.mbt:178:36: replace && with || in Help::json [m-3a256ae32d5e921f]",
+        "why": "An unrelated streaming command could force JSON output for an ordinary command in the same manual.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      },
+      {
+        "name": "help/words.mbt:63:6: replace line == \"\" with false in indented [m-41b5773f507d0bfe]",
+        "why": "The multiline rendering test has no interior blank line, so indentation could introduce trailing spaces unnoticed.",
+        "outcome": "killed",
+        "first_outcome": "survived"
+      }
+    ]
+  },
+  "added_lines": 133
+}
