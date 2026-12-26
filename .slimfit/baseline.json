@@ -162,6 +162,14 @@
       "end": 315,
       "hash": "8163a6600e169a95",
       "reason": "run through the built program by cmd/main/main_wbtest.mbt tests (\"worktree and terminal commands round-trip against real git and fake rex\", \"one factorium session, window per group, watch window, and alternating largest-block splits\", and \"worktree clear propagates Rex failures, list drops unreadable meta alone, remove falls back\")"
+    },
+    {
+      "suite": "moonbit",
+      "file": "cmd/main/main.mbt",
+      "start": 333,
+      "end": 339,
+      "hash": "86b3372edec352bc",
+      "reason": "run through the built program by cmd/main/main_wbtest.mbt tests (\"worktree and terminal commands round-trip against real git and fake rex\", \"terminal deliver and send preserve >2KB UTF-8 payloads atomically before Enter\", and \"terminal ready screen-stability/exit/timeout and deliver interrupt+queued fallback\")"
     }
   ],
   "kept_mutants": [
