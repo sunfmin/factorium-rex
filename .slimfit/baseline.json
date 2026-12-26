@@ -146,6 +146,14 @@
       "end": 370,
       "hash": "306a450ae213ed54",
       "reason": "run through the built program by cmd/main/main_wbtest.mbt tests (\"worktree and terminal commands round-trip against real git and fake rex\", \"terminal list ignores user blocks, drops dead records, and sweeps stale runs without killing sessions\", \"--version names the binary and its stamped version\", \"--help answers the manual's index\", \"a command there is not is refused: usage, exit 2\", \"terminal run handles exit codes, tab close, timeout, and terminal list exclusion\", and \"doctor answers empty findings when git and rex run, exit 0\")"
+    },
+    {
+      "suite": "moonbit",
+      "file": "cmd/main/main.mbt",
+      "start": 218,
+      "end": 245,
+      "hash": "6076a3a2b64563f1",
+      "reason": "run through the built program by cmd/main/main_wbtest.mbt tests (\"doctor answers empty findings when git and rex run, exit 0\", \"a command there is not is refused: usage, exit 2\", \"worktree remove refuses uncommitted changes, naming them; --force removes\", \"doctor reports findings when git, rex, or Rex server fails\"); help() delegates to @help.Help::{index,topic_help} (tested in help/help_test.mbt and main_wbtest.mbt \"the manual is whole\") and writes stdout / calls @env.exit so no fast in-process test can assert it"
     }
   ],
   "kept_mutants": [
