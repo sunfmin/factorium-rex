@@ -92,6 +92,8 @@ impl @help.Command for Command with fn help(self) {
           #|
           #|Answers one JSON object per verb: `{"handle": "…"}` for `open`, `{"exit_code": <int|null>, "timed_out": <bool>, "output": "…"}` for `run`, `{"delivery": "submitted"|"queued"}` for `deliver`, `{"status": "running", "lines": […]}` or `{"status": "exited"}` for `screen`, `{"terminals": [{"handle", "title"}]}` for `list`, and `{"ok": true}` for `ready`, `send`, `press` and `close`.
           #|
+          #|**Readiness, input delivery, and OSC 7501.** `ready`, `press`, and `deliver` inspect Rex's `program_status` block method (OSC 7501), reading `state` from the root record in `records` (missing, `null`, or empty `id`), or else the first record. `ready` polls every 500 ms until the process exits or `--timeout` elapses (refusal `backend`), succeeding once `program_status` reports `idle`, `done`, `blocked`, or `error`, or two consecutive non-empty screen captures match. `send` and `deliver` query Rex's `modes` method for DEC mode 2004 (`bracketed_paste`): when enabled, they strip embedded `\x1b[201~` and wrap `--text` in `\x1b[200~`…`\x1b[201~` without splitting either marker across chunks; they write UTF-8-safe chunks of at most 500 bytes to `rex send` over stdin (unbracketed if `modes` is off or fails), sleep 80 ms, then send Enter with `rex send-key enter`. `press` sends raw `--key` unbracketed with no Enter and settles up to 1.5 s polling `program_status` every 250 ms for `idle`. `deliver` sends any `--interrupt` raw and settles up to 1 s for `idle`, sends `--text` and Enter as `send` does, then polls `program_status` every 200 ms for up to 1 s: `working` answers `{"delivery": "submitted"}`, otherwise `{"delivery": "queued"}`.
+          #|
           #|**What outlives a closed block.** `run` (its command exited, `--timeout` passed, or itself ended by a signal) and `close` end processes only by closing the block, which reaches the command's own process group and nothing else. Closed while the command runs, that group gets SIGHUP, and a member that ignores it is ended too. Once the command has exited by itself, what it left in its group gets SIGHUP only, so one that ignores it lives on. A process in a group of its own (`setpgid`) or a session of its own (`setsid`) gets no signal and lives on in every case.
           #|
           #|To find those left: the `--command` line's `$$` is the block's session id, which every process it started keeps, in a group of its own or not, unless it called `setsid`. Write it to a file (`--command 'echo $$ > sid; …'`), then compare each pid's `getsid(pid)` with it; macOS `pgrep` has no option for it.
@@ -105,14 +107,16 @@ impl @help.Command for Command with fn help(self) {
               "run", "Runs `--command` in a non-focused Rex split in session `factorium`, window for `--group` (default `watch`), waits for exit or `--timeout`, captures output, and closes the block when it finishes or is ended (SIGTERM, SIGINT, SIGHUP). `exit_code` is the command's own: the line runs by `/bin/sh -c`, its exit status passed back, so `exec env 'VAR=…' cmd` and `exit 3` both answer that code. When `--timeout` passes, the block is closed, the command gets SIGHUP, and the answer is `exit_code: null, timed_out: true` with the screen so far.",
             ),
             (
-              "ready", "Waits for `--handle` to be running and settled (or report OSC 7501 `idle`).",
-            ),
-            ("send", "Types `--text` and Enter into `--handle`."),
-            (
-              "press", "Sends raw `--key` without Enter to `--handle` and settles briefly.",
+              "ready", "Polls every 500 ms until `--handle` reports OSC 7501 `program_status` `idle`, `done`, `blocked`, or `error` (root record), or two consecutive non-empty screens match; refuses `backend` on exit or `--timeout`.",
             ),
             (
-              "deliver", "Types `--text` and Enter, optionally sending `--interrupt` first.",
+              "send", "Types `--text` (bracketed-paste wrapped when DEC mode 2004 is set, in <=500-byte stdin chunks) into `--handle`, sleeps 80 ms, then sends Enter.",
+            ),
+            (
+              "press", "Sends raw unbracketed `--key` without Enter to `--handle` and settles up to 1.5 s for OSC 7501 `idle`.",
+            ),
+            (
+              "deliver", "Optionally sends raw `--interrupt` and settles up to 1 s for `idle`, sends `--text` and Enter as `send` does, then polls up to 1 s for OSC 7501 `working` (`submitted`) else answers `queued`.",
             ),
             ("screen", "Reads the rendered screen of `--handle`."),
             (
